@@ -126,13 +126,34 @@ inline std::string refine_adapter_start(
 
     std::string seq = adapter;
     const auto min_support = ADAPTER_START_MIN_SUPPORT * tails.size();
-    for (size_t step = 0; step < 64; ++step) {
+    for (size_t step = 0; step < 32; ++step) {
         const auto [pre, total] = preceding_bases(tails, std::string_view(seq).substr(0, k));
         const auto best = static_cast<size_t>(std::max_element(pre.begin(), pre.begin() + 4) - pre.begin());
         if (pre[best] == 0 || pre[best] < min_support || pre[best] < ADAPTER_START_SHARE * total) break;
         seq.insert(seq.begin(), acgt[best]);
     }
     return seq;
+}
+
+// The 3' end by the same share: cut the adapter before the first base that is on less than it
+// of the tails at that point (what follows the adapter, e.g. a UMI or random bases).
+inline std::string refine_adapter_end(
+    const std::string& adapter,
+    const std::vector<std::string>& tails,
+    const size_t k
+) {
+    for (size_t i = k; i < adapter.size(); ++i) {
+        const auto kmer = std::string_view(adapter).substr(i - k, k);
+        size_t total = 0, on_base = 0;
+        for (const auto& t : tails) {
+            const auto pos = t.find(kmer);
+            if (pos == std::string::npos || pos + k >= t.size()) continue;
+            ++total;
+            if (t[pos + k] == adapter[i]) ++on_base;
+        }
+        if (on_base < ADAPTER_START_SHARE * total) return adapter.substr(0, i);
+    }
+    return adapter;
 }
 
 // max_try is set to 5 in sensitive mode
