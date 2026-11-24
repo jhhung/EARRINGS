@@ -189,7 +189,7 @@ inline std::unique_ptr<std::istream> open_se_reads(const std::string& reads_path
 }
 
 // Run one independent Tailor search per read and write a SAM file (<output>.sam).
-// The reads are the input (untrimmed) reads: bases skipped by -A that the head
+// The reads are the input (untrimmed) reads: bases skipped by --max_5adapter_len that the head
 // extension cannot cover are a leading soft-clip, and the trailing soft-clip is the 3' tail plus any 3' tags and
 // adapter (sides swapped on '-' strand records). One record per reported locus
 // (NH tag = locus count), unmapped reads included. Records are in input order.

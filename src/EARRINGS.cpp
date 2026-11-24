@@ -25,6 +25,31 @@ void init_smallrna(int argc, const char* argv[]);
 void init_skewer(int argc, const char* argv[]);
 void init_build(int argc, const char* argv[]);
 
+// Parses the options after the mode name (argv[1]). Boost keeps a word that is no option's
+// value (e.g. the 1 in `-e 1`) and lets a long option take the next option as its value
+// (`--output --sensitive`) without complaint; both are typos here. Only the options in
+// may_be_empty (long names) accept an empty string.
+boost::program_options::parsed_options parse_options(
+    int argc, const char* argv[], const boost::program_options::options_description& opts,
+    const std::vector<std::string>& may_be_empty = {}
+) {
+    auto parsed = boost::program_options::command_line_parser(argc - 1, argv + 1).options(opts).run();
+    for (const auto& option : parsed.options) {
+        if (option.position_key != -1) {
+            throw std::runtime_error("unexpected argument '" + option.value.front() + "'");
+        }
+        for (const auto& value : option.value) {
+            if (value.empty() && ::ranges::find(may_be_empty, option.string_key) == may_be_empty.end()) {
+                throw std::runtime_error("the argument for option '--" + option.string_key + "' is empty");
+            }
+            if (value.starts_with("-")) {
+                throw std::runtime_error("the required argument for option '--" + option.string_key + "' is missing (got '" + value + "')");
+            }
+        }
+    }
+    return parsed;
+}
+
 // skewer has already printed why it failed (e.g. an output it cannot open).
 int skewer_failed() {
     std::cerr << "Error: skewer failed; no trimmed output was written\n";
@@ -363,9 +388,7 @@ index once for a specific reference which is the source of the target reads.
 
         boost::program_options::variables_map vm;
         boost::program_options::store(
-            boost::program_options::parse_command_line(
-                argc, argv, opts
-            ),
+            parse_options(argc, argv, opts),
             vm
         );
 
@@ -585,7 +608,7 @@ Skewer with adapter parameters passed by EARRINGS automatically.
          boost::program_options::
             value<std::size_t>()->implicit_value(0),
             "Also write <output>.sam with each input (untrimmed) read's Tailor "
-            "alignment against the reference: unmatched bases skipped by -A are a "
+            "alignment against the reference: unmatched bases skipped by --max_5adapter_len are a "
             "leading soft-clip, and the trailing soft-clip is the 3' tail plus any 3' tags and adapter. One record "
             "per locus; unmapped reads included; records in input order. This reruns "
             "the search pass separately from adapter detection, so it adds real time "
@@ -594,9 +617,11 @@ Skewer with adapter parameters passed by EARRINGS automatically.
 
         boost::program_options::variables_map vm;
         boost::program_options::store(
-            boost::program_options::command_line_parser(
-                argc, argv
-            ).options(opts).allow_unregistered().run(),
+            parse_options(argc, argv, opts, {
+                "adapter",          // no 3' adapter
+                "5_tag_structure",  // no 5' tags
+                "3_tag_structure",  // no 3' tags
+            }),
             vm
         );
 
@@ -826,9 +851,7 @@ adapter removed FastQ/FastA format output files (dual files).
 
         boost::program_options::variables_map vm;
         boost::program_options::store (
-            boost::program_options::command_line_parser(
-                argc, argv
-            ).options(opts).allow_unregistered().run(),
+            parse_options(argc, argv, opts),
             vm
         );
 
@@ -989,9 +1012,7 @@ and using Skewer to trim the adapter from the reads (default as sensitive mode).
 
         boost::program_options::variables_map vm;
         boost::program_options::store (
-            boost::program_options::command_line_parser(
-                argc, argv
-            ).options(opts).allow_unregistered().run(),
+            parse_options(argc, argv, opts),
             vm
         );
 
@@ -1147,9 +1168,9 @@ adapter sequence via Skewer (default as sensitive mode).
 
         boost::program_options::variables_map vm;
         boost::program_options::store (
-            boost::program_options::command_line_parser(
-                argc, argv
-            ).options(opts).allow_unregistered().run(),
+            parse_options(argc, argv, opts, {
+                "adapter",  // no adapter
+            }),
             vm
         );
 
