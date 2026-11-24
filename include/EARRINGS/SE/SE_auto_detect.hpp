@@ -364,9 +364,11 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
     }
 
     adapter3 = std::get<0>(adapter3_info);
-    // Not for a low complexity adapter: its k-mers repeat, so they do not mark a position.
-    if (!user_adapter3 && !std::get<1>(adapter3_info)) {
-        adapter3 = refine_adapter_end(adapter3, tails, init_kmer_size);
+    // The end is not refined for a low complexity adapter: its k-mers repeat, so they do not mark a position.
+    if (!user_adapter3 && !adapter3.empty()) {
+        adapter3 = std::get<1>(adapter3_info)
+            ? homopolymer_adapter(adapter3, init_kmer_size)
+            : refine_adapter_end(adapter3, tails, init_kmer_size);
     }
 
     // Only where "no adapter" means no trimming; --sensitive says there is one.

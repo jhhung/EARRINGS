@@ -156,6 +156,19 @@ inline std::string refine_adapter_end(
     return adapter;
 }
 
+// A low complexity adapter that holds a run of one base (e.g. poly(A)): the run is the adapter.
+// What was assembled around it is the end of an RNA, or whatever follows the run; its length
+// varies between reads, so at most 12 bases are matched. Other adapters are returned unchanged.
+inline std::string homopolymer_adapter(const std::string& adapter, const size_t min_run) {
+    static constexpr size_t MAX_RUN = 12;
+    size_t best = 0, best_len = 0;
+    for (size_t i = 0, len = 0; i < adapter.size(); ++i) {
+        len = i > 0 && adapter[i] == adapter[i - 1] ? len + 1 : 1;
+        if (len > best_len) { best_len = len; best = i; }
+    }
+    return best_len >= min_run ? std::string(std::min(best_len, MAX_RUN), adapter[best]) : adapter;
+}
+
 // max_try is set to 5 in sensitive mode
 template<bool IS_SENSITIVE>
 std::pair<std::string, bool> assemble_adapters(
