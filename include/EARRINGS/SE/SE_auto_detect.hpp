@@ -433,16 +433,23 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
             // are ~constant across reads (a variable tag like a UMI never
             // assembles in).
             constexpr size_t MIN_REMAINING_ADAPTER_LEN = 10;
-            if (!reliable) {
+            // A match that runs one base into the tag also lowers the estimate by one, so
+            // without a clear peak one base less than declared is not read as a base
+            // absorbed by adapter3. A homopolymer adapter holds no tag.
+            const auto is_homopolymer = std::get<1>(adapter3_info)
+                && adapter3.find_first_not_of(adapter3[0]) == std::string::npos;
+            if (is_homopolymer || (!reliable && estimated_tags3_len + 1 >= tags3_total_len)) {
                 // Signal too weak/flat to locate the insert/tag boundary
                 // (e.g. reads whose own 3' tails spread the offsets). The user
                 // declared the structure, so take it as given: all declared
                 // tag bases sit on the read between the insert and adapter3.
                 // Dropping the tags instead would leave them on every insert,
                 // where they read as a tail.
-                std::cout << "[WARN] 3' tag position could not be estimated reliably "
-                          << "(estimate " << estimated_tags3_len << " nt); using the declared "
-                          << tags3_total_len << " nt\n";
+                if (!reliable) {
+                    std::cout << "[WARN] 3' tag position could not be estimated reliably "
+                              << "(estimate " << estimated_tags3_len << " nt); using the declared "
+                              << tags3_total_len << " nt\n";
+                }
                 tags3_kept_on_read = tags3_total_len;
                 tags3_absorbed_prefix.clear();
             } else if (estimated_tags3_len >= tags3_total_len) {
