@@ -58,18 +58,21 @@ struct Head {
     std::string seq;           // the read, if it has a tail
 };
 
-// The most common head length. A read whose match runs past the start of the
-// adapter has no insert there (e.g. an adapter dimer, whose adapter matches a
-// large reference by chance), so it has no say.
+// The most common head length among the reads with a tail (each distinct read once).
+// Two kinds of match say nothing about the 5' end, and are common on a large reference:
+// one that is as short as the seed allows, which is often a chance match, and one that runs
+// past the start of the adapter, as in an adapter dimer. If no read is left, all reads count.
 inline size_t most_common_head_len(const std::vector<Head>& heads, const std::string& adapter) {
     const auto start = adapter.substr(0, init_kmer_size);
+    const auto has_vote = [&](const Head& head) {
+        if (head.seq.empty() || head.tail_pos - head.pos < seed_len + 2) return false;
+        const auto adapter_pos = start.empty() ? std::string::npos : head.seq.find(start);
+        return adapter_pos == std::string::npos || adapter_pos + start.size() > head.tail_pos;
+    };
+    const auto any_vote = ranges::any_of(heads, has_vote);
     std::unordered_map<size_t, size_t> head_lens;
     for (const auto& head : heads) {
-        if (!start.empty() && !head.seq.empty()) {
-            const auto adapter_pos = head.seq.find(start);
-            if (adapter_pos != std::string::npos && adapter_pos + start.size() <= head.tail_pos) continue;
-        }
-        ++head_lens[head.pos];
+        if (!any_vote || has_vote(head)) ++head_lens[head.pos];
     }
     return head_lens.empty()
         ? size_t{}
@@ -77,8 +80,8 @@ inline size_t most_common_head_len(const std::vector<Head>& heads, const std::st
 }
 
 // Align reads from the start of the input until 3000 tails from distinct
-// reads are found (or the input ends), and return the head of every aligned
-// read and the tails. Duplicate reads (e.g. adapter dimers) add their tail once, so
+// reads are found (or the input ends), and return the heads and tails of the
+// aligned reads. Duplicate reads (e.g. adapter dimers) add their tail once, so
 // a few abundant sequences cannot dominate the assembly. Each thread takes the
 // next chunk of reads from a shared reader, so no thread waits for the slowest
 // read of a batch. Results are then cut back, in input order, to the shortest
@@ -166,8 +169,10 @@ std::pair<std::vector<Head>, std::vector<std::string>> tailor_pipeline(
     std::unordered_set<std::string> taken_reads;
     for (auto& hit : all_hits) {
         if (tails.size() >= target_tails) break;
-        if (hit.tail && taken_reads.insert(hit.seq).second)
+        if (hit.tail) {
+            if (!taken_reads.insert(hit.seq).second) continue;
             tails.push_back(std::move(*hit.tail));
+        }
         if (hit.head_pos != npos) heads.push_back({hit.head_pos, hit.tail_pos, std::move(hit.seq)});
     }
 
