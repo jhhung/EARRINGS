@@ -194,8 +194,8 @@ inline std::unique_ptr<std::istream> open_se_reads(const std::string& reads_path
 }
 
 // Run one independent Tailor search per read and write a SAM file (<output>.sam).
-// The reads are the input (untrimmed) reads: bases skipped by --max_5adapter_len that the head
-// extension cannot cover are a leading soft-clip, and the trailing soft-clip is the 3' tail plus any 3' tags and
+// The reads are the input (untrimmed) reads: the detected 5' length (with 5' tags) is a leading
+// soft-clip, and the trailing soft-clip is the 3' tail plus any 3' tags and
 // adapter (sides swapped on '-' strand records). One record per reported locus
 // (NH tag = locus count), unmapped reads included. Records are in input order.
 // Opt-in via --sam; cap is the mapped-read limit for this pass (0 = unlimited,
@@ -355,9 +355,6 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
         std::tie(heads, tails) = tailor_pipeline(ifs, tailor);
     }
 
-    // Optional full per-read alignment output, reusing the loaded index / Tailor.
-    if (sam_cap) write_alignment_sam(reads_path, tailor, bidir_index, *sam_cap);
-
     std::string adapter3;
     std::pair<std::string, bool> adapter3_info;
     if (user_adapter3) {
@@ -386,6 +383,16 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
     }
 
     const auto head_len = most_common_head_len(heads, adapter3);
+
+    // Optional full per-read alignment output, reusing the loaded index / Tailor. Now that the
+    // 5' length is known the match starts there: from further in, a chance match past the
+    // insert's 3' end can take the read to another locus.
+    if (sam_cap) {
+        tailor.skipped_5prime_len = head_len;
+        tailor.min_head_pos = head_len;
+        write_alignment_sam(reads_path, tailor, bidir_index, *sam_cap);
+    }
+
     // head_len is either 0 (no 5' extension found in any read) or, thanks to
     // tailor.min_head_pos == tags5_total_len, at least tags5_total_len. Guard
     // the subtraction so the "not found" case reports 0 instead of underflowing.

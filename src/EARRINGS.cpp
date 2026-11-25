@@ -608,7 +608,7 @@ Skewer with adapter parameters passed by EARRINGS automatically.
          boost::program_options::
             value<std::size_t>()->implicit_value(0),
             "Also write <output>.sam with each input (untrimmed) read's Tailor "
-            "alignment against the reference: unmatched bases skipped by --max_5adapter_len are a "
+            "alignment against the reference: the detected 5' adapter and 5' tags are a "
             "leading soft-clip, and the trailing soft-clip is the 3' tail plus any 3' tags and adapter. One record "
             "per locus; unmapped reads included; records in input order. This reruns "
             "the search pass separately from adapter detection, so it adds real time "
