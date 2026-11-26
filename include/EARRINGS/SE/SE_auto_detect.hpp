@@ -29,6 +29,7 @@
 #include <vector>
 #include <span>
 #include <thread>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -86,9 +87,10 @@ inline size_t most_common_head_len(const std::vector<Head>& heads, const std::st
 // next chunk of reads from a shared reader, so no thread waits for the slowest
 // read of a batch. Results are then cut back, in input order, to the shortest
 // prefix of reads that holds 3000 such tails, so they do not depend on the
-// thread count or timing.
+// thread count or timing. The third value is the length of that prefix (all
+// reads read, if the input ended first): the detection sample.
 template<class IFStream, class Tailor>
-std::pair<std::vector<Head>, std::vector<std::string>> tailor_pipeline(
+std::tuple<std::vector<Head>, std::vector<std::string>, size_t> tailor_pipeline(
     IFStream &&ifs, Tailor &&tailor
 ) {
     constexpr auto npos = std::numeric_limits<uint32_t>::max();
@@ -167,16 +169,18 @@ std::pair<std::vector<Head>, std::vector<std::string>> tailor_pipeline(
     std::vector<std::string> tails;
     tails.reserve(std::min(target_tails, num_tails.load()));
     std::unordered_set<std::string> taken_reads;
+    auto sample_reads = next_read_idx;  // the input ended before target_tails
     for (auto& hit : all_hits) {
         if (tails.size() >= target_tails) break;
         if (hit.tail) {
             if (!taken_reads.insert(hit.seq).second) continue;
             tails.push_back(std::move(*hit.tail));
+            if (tails.size() == target_tails) sample_reads = hit.read_idx + 1;
         }
         if (hit.head_pos != npos) heads.push_back({hit.head_pos, hit.tail_pos, std::move(hit.seq)});
     }
 
-    return {std::move(heads), std::move(tails)};
+    return {std::move(heads), std::move(tails), sample_reads};
 }
 
 // Open the SE reads (plain or gzip) as an istream.
@@ -297,12 +301,12 @@ void write_alignment_sam(const std::string& reads_path, const Tailor& tailor, co
 }
 
 // An assembled sequence that few reads carry is more likely a piece of an RNA
-// (e.g. the second half of a ligated pair) than the adapter. Looks at reads from
-// the start of the input until enough of them carry it, so a real adapter costs
-// little; only a rare one reads all of the first 300,000.
-inline bool adapter_is_rare(const std::string& reads_path, const std::string& adapter) {
-    constexpr auto max_reads = size_t{300000};
+// (e.g. the second half of a ligated pair) than the adapter. Counts it in the
+// detection sample (the first sample_reads reads); stops as soon as enough
+// reads carry it, so a real adapter costs little.
+inline bool adapter_is_rare(const std::string& reads_path, const std::string& adapter, size_t sample_reads) {
     constexpr auto min_share = 0.005;
+    const auto max_reads = sample_reads;
     const auto start = adapter.substr(0, init_kmer_size);
     auto ifs = open_se_reads(reads_path);
     auto num_reads = size_t{}, num_with = size_t{};
@@ -337,6 +341,7 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
 
     std::vector<Head> heads;
     std::vector<std::string> tails;
+    auto sample_reads = size_t{};
     if (is_gz_input) {
         boost::iostreams::filtering_istream ifs;
 
@@ -347,12 +352,12 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
         ifs.push(*src);
         if (!ifs.good()) throw std::runtime_error("Can't open input gz stream normally\n");
 
-        std::tie(heads, tails) = tailor_pipeline(ifs, tailor);
+        std::tie(heads, tails, sample_reads) = tailor_pipeline(ifs, tailor);
     } else {
         std::ifstream ifs(reads_path);
         if (!ifs.is_open() || !ifs.good()) throw std::runtime_error("Can't open input file normally\n");
 
-        std::tie(heads, tails) = tailor_pipeline(ifs, tailor);
+        std::tie(heads, tails, sample_reads) = tailor_pipeline(ifs, tailor);
     }
 
     std::string adapter3;
@@ -375,7 +380,7 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
 
     // Only where "no adapter" means no trimming; --sensitive says there is one.
     if (!user_adapter3 && !trim_default_adapter3 && !is_sensitive && !adapter3.empty()
-            && adapter_is_rare(reads_path, adapter3)) {
+            && adapter_is_rare(reads_path, adapter3, sample_reads)) {
         std::cout << "[WARN] ignoring '" << adapter3 << "': found in fewer than 0.5% of the reads "
                   << "(use -a or --sensitive if it is the adapter)\n";
         adapter3.clear();
