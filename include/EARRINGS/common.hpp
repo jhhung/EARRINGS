@@ -122,6 +122,8 @@ size_t kmer_step(5);
 // Set (bare --sam) means write <output>.sam; the value is the mapped-read
 // cap for that pass, with 0 meaning unlimited (whole file).
 std::optional<std::size_t> sam_cap;
+// --variable_5end: learn a 5' length per read from all reads (SE/variable_5end.hpp).
+bool variable_5end(false);
 // --record_tags: keep the content of the -5/-3 tags (UMI in the read ID, <output>.tags.tsv). Without it
 // the tags are only removed from the reads.
 bool record_tags(false);

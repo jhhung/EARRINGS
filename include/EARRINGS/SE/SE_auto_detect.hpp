@@ -9,6 +9,7 @@
 #include <EARRINGS/graph.hpp>
 #include <EARRINGS/common.hpp>
 #include <EARRINGS/assemble_adapters.hpp>
+#include <EARRINGS/SE/variable_5end.hpp>
 #include <boost/iostreams/device/file.hpp>
 #include <boost/iostreams/filtering_stream.hpp>
 #include <boost/iostreams/filter/gzip.hpp>
@@ -300,6 +301,111 @@ void write_alignment_sam(const std::string& reads_path, const Tailor& tailor, co
     std::cout << ")\n";
 }
 
+// Counts the reads of `src` by their first v.key_len bases. Reads large chunks (the next one while
+// the current one is counted) and counts on several threads; false if a record is not in the
+// usual layout (4-line FASTQ, 2-line FASTA), and then the caller counts with the general parser.
+inline bool count_read_starts_fast(std::streambuf* src, const Variable5End& v,
+                                   std::unordered_map<uint64_t, uint32_t>& count_of, size_t& num_reads) {
+    const char start_symbol = is_fastq ? '@' : '>';
+    const size_t lines_per_record = is_fastq ? 4 : 2;
+    constexpr size_t chunk_bytes = size_t{8} << 20;
+    const auto num_threads = std::max<size_t>(thread_num, 1);
+    std::vector<std::unordered_map<uint64_t, uint32_t>> counts(num_threads);
+    auto fill = [src](std::string& buf, size_t keep) {
+        buf.resize(keep + chunk_bytes);
+        auto total = keep;
+        while (total < buf.size()) {
+            if (src->sgetc() == std::char_traits<char>::eof()) break;
+            const auto avail = std::max<std::streamsize>(1, src->in_avail());
+            const auto n = src->sgetn(buf.data() + total, std::min<std::streamsize>(avail, buf.size() - total));
+            if (n <= 0) break;
+            total += static_cast<size_t>(n);
+        }
+        const bool eof = total < buf.size();
+        buf.resize(total);
+        return eof;
+    };
+    std::string cur, next;
+    bool eof = fill(cur, 0);
+    std::vector<std::string_view> seqs;
+    num_reads = 0;
+    for (;;) {
+        // split the complete records of `cur`
+        seqs.clear();
+        size_t used = 0;
+        const char* base = cur.data();
+        const auto total = cur.size();
+        while (used < total) {
+            size_t p = used, seq_start = 0, seq_len = 0;
+            bool complete = true;
+            for (size_t l = 0; l < lines_per_record; ++l) {
+                const auto* nl = p < total ? static_cast<const char*>(memchr(base + p, '\n', total - p)) : nullptr;
+                if (!nl) {
+                    if (eof && l == lines_per_record - 1 && p < total) nl = base + total;  // last line without '\n'
+                    else { complete = false; break; }
+                }
+                if (l == 1) { seq_start = p; seq_len = static_cast<size_t>(nl - (base + p)); }
+                p = std::min(total, static_cast<size_t>(nl - base) + 1);
+            }
+            if (!complete) break;
+            if (base[used] != start_symbol || (is_fastq && base[seq_start + seq_len + 1] != '+'))
+                return false;
+            if (seq_len && base[seq_start + seq_len - 1] == '\r') --seq_len;
+            seqs.emplace_back(base + seq_start, seq_len);
+            used = p;
+        }
+        if (eof && used < total) {
+            // only blank lines may be left
+            for (auto i = used; i < total; ++i) if (base[i] != '\n' && base[i] != '\r') return false;
+            used = total;
+        }
+        num_reads += seqs.size();
+        // read the next chunk while this one is counted
+        next.assign(cur, used, std::string::npos);
+        auto reading = eof ? std::future<bool>{} : std::async(std::launch::async, [&] { return fill(next, next.size()); });
+        #pragma omp parallel num_threads(num_threads)
+        {
+            auto& c = counts[omp_get_thread_num()];
+            const auto n = seqs.size(), t = static_cast<size_t>(omp_get_thread_num()), nt = static_cast<size_t>(omp_get_num_threads());
+            for (auto i = n * t / nt; i < n * (t + 1) / nt; ++i) {
+                uint64_t k;
+                if (v.key(seqs[i], k)) ++c[k];
+            }
+        }
+        if (eof) break;
+        eof = reading.get();
+        std::swap(cur, next);
+        if (cur.empty() && eof) break;
+    }
+    // merge into the largest
+    auto biggest = std::ranges::max_element(counts, {}, [](const auto& c) { return c.size(); });
+    count_of = std::move(*biggest);
+    for (auto& c : counts)
+        if (&c != &*biggest) for (const auto& [k, n] : c) count_of[k] += n;
+    return true;
+}
+
+inline Variable5End learn_variable_5end_from(const std::string& reads_path, size_t head_len) {
+    auto v = variable_5end_for(head_len);
+    if (v.key_len == 0) return v;
+    std::unordered_map<uint64_t, uint32_t> count_of;
+    size_t num_reads = 0;
+    {
+        auto ifs = open_se_reads(reads_path);
+        if (!count_read_starts_fast(ifs->rdbuf(), v, count_of, num_reads)) {
+            count_of.clear();
+            num_reads = 0;
+            auto again = open_se_reads(reads_path);
+            for (auto&& rec : make_input_view(*again)) {
+                ++num_reads;
+                uint64_t k;
+                if (v.key(rec.seq, k)) ++count_of[k];
+            }
+        }
+    }
+    return learn_variable_5end(std::move(v), std::move(count_of), num_reads);
+}
+
 // An assembled sequence that few reads carry is more likely a piece of an RNA
 // (e.g. the second half of a ligated pair) than the adapter. Counts it in the
 // detection sample (the first sample_reads reads); stops as soon as enough
@@ -571,6 +677,23 @@ void append_record(std::string& out, const Record& rec) {
     out += '\n';
 }
 
+// With --variable_5end the declared 5' tags are the tags5_total_len bases before a read's own
+// 5' length. When that length is shorter than the tags, the missing bases are taken to be the
+// first ones and are filled with N, so every tag keeps its declared length.
+inline std::ptrdiff_t tags_start(size_t len) {
+    return static_cast<std::ptrdiff_t>(len) - static_cast<std::ptrdiff_t>(tags5_total_len);
+}
+inline std::string tag_part(std::string_view seq, std::ptrdiff_t pos, size_t tag_len, size_t end) {
+    const auto stop = static_cast<std::ptrdiff_t>(std::min(end, seq.size()));
+    std::string tag(tag_len, 'N');
+    for (size_t j = 0; j < tag_len; ++j)
+        if (const auto p = pos + static_cast<std::ptrdiff_t>(j); p >= 0 && p < stop) tag[j] = seq[p];
+    return tag;
+}
+
+// Learns the per-read 5' lengths from all reads of the input (--variable_5end).
+inline Variable5End learn_variable_5end_from(const std::string& reads_path, size_t head_len);
+
 // Reads `head`, then whatever is left in `src`.
 class ChainedStreambuf : public std::streambuf {
   public:
@@ -603,7 +726,7 @@ class ChainedStreambuf : public std::streambuf {
 // from there on, for the general parser to continue with what is left in `src`.
 inline std::string trim_heads_fast(std::streambuf* src, size_t head_len, size_t start_pos, bool keep_tags,
                                    std::vector<std::vector<std::string>>& tags5, std::vector<std::string>& names5,
-                                   FILE* wfp, size_t chunk_bytes = size_t{4} << 20) {
+                                   FILE* wfp, const Variable5End* var, size_t chunk_bytes = size_t{4} << 20) {
     const bool fastq = is_fastq;
     const char start_symbol = fastq ? '@' : '>';
     const size_t lines_per_record = fastq ? 4 : 2;
@@ -613,7 +736,7 @@ inline std::string trim_heads_fast(std::streambuf* src, size_t head_len, size_t 
     // Beyond this length every tag's start is inside the read (an empty or shortened tag at the
     // very end included), as std::string::substr requires; the general parser reports the rest.
     size_t min_len = 0;
-    if (keep_tags && num_tags5 > 0) {
+    if (keep_tags && num_tags5 > 0 && !var) {
         min_len = start_pos;
         for (size_t i = 0; i + 1 < num_tags5; ++i) min_len += tag_structure5[i].second;
     }
@@ -701,12 +824,16 @@ inline std::string trim_heads_fast(std::streambuf* src, size_t head_len, size_t 
                 const auto& r = recs[idx];
                 const std::string_view name(r.name, r.name_len), seq(r.seq, r.seq_len);
                 const auto id_end = std::min(name.find(' '), name.size());
+                // with --variable_5end the tags are the bases just before this read's own length
+                const auto len = var ? var->head_len(seq) : head_len;
+                const auto tags_at = var ? tags_start(len) : static_cast<std::ptrdiff_t>(start_pos);
                 if (keep_tags) {
                     names5[first + idx].assign(name.substr(0, id_end));
                     auto& rec_tags = tags5[first + idx];
                     rec_tags.resize(num_tags5);
-                    for (size_t i = 0, pos = start_pos; i < num_tags5; ++i) {
-                        rec_tags[i].assign(seq.substr(pos, tag_structure5[i].second));
+                    for (std::ptrdiff_t i = 0, pos = tags_at; i < static_cast<std::ptrdiff_t>(num_tags5); ++i) {
+                        rec_tags[i] = var ? tag_part(seq, pos, tag_structure5[i].second, len)
+                                          : std::string(seq.substr(pos, tag_structure5[i].second));
                         pos += tag_structure5[i].second;
                     }
                 }
@@ -714,11 +841,12 @@ inline std::string trim_heads_fast(std::streambuf* src, size_t head_len, size_t 
                 o.append(name.substr(0, id_end));
                 if (add_umi) {
                     o += ':';
-                    o.append(seq.substr(umi_off, tag_structure5[umi_idx].second));
+                    if (var) o.append(tag_part(seq, tags_at + static_cast<std::ptrdiff_t>(umi_off - start_pos), tag_structure5[umi_idx].second, len));
+                    else o.append(seq.substr(umi_off, tag_structure5[umi_idx].second));
                 }
                 o.append(name.substr(id_end));
                 o += '\n';
-                const auto cut = std::min<size_t>(head_len, seq.size());
+                const auto cut = std::min<size_t>(len, seq.size());
                 o.append(seq.substr(cut));
                 if (fastq) {
                     o += "\n+\n";
@@ -740,7 +868,8 @@ inline std::string trim_heads_fast(std::streambuf* src, size_t head_len, size_t 
     }
 }
 
-void trim_heads_to_stream(std::string& reads_path, size_t head_len, std::vector<std::vector<std::string>>& tags5, std::vector<std::string>& names5, FILE* wfp) {
+void trim_heads_to_stream(std::string& reads_path, size_t head_len, std::vector<std::vector<std::string>>& tags5, std::vector<std::string>& names5, FILE* wfp,
+                          const Variable5End* var = nullptr) {
     std::unique_ptr<std::istream> ifs;
     if (is_gz_input) {
         auto gz_ifs = std::make_unique<boost::iostreams::filtering_istream>();
@@ -760,12 +889,12 @@ void trim_heads_to_stream(std::string& reads_path, size_t head_len, std::vector<
     // written only with --record_tags and a declared tag structure; otherwise keeping a name
     // and a vector for every read is wasted time and memory (the 5' tags are still cut off).
     const bool keep_tags = record_tags && (!tag_structure5.empty() || !tag_structure3.empty());
-    const auto start_pos = head_len - tags5_total_len;
+    const auto start_pos = head_len > tags5_total_len ? head_len - tags5_total_len : size_t{};
     const auto umi_idx = umi_index(tag_structure5);
     if (record_tags && num_tags5 > 0 && umi_idx != num_tags5) umi5_in_read_id = true;
 
     // Whatever the fast path did not take, with any layout the Biovoltron parser accepts.
-    ChainedStreambuf rest_buf(trim_heads_fast(ifs->rdbuf(), head_len, start_pos, keep_tags, tags5, names5, wfp), ifs->rdbuf());
+    ChainedStreambuf rest_buf(trim_heads_fast(ifs->rdbuf(), head_len, start_pos, keep_tags, tags5, names5, wfp, var), ifs->rdbuf());
     std::istream rest(&rest_buf);
 
     auto extract_tags5 = [&]<typename Record>() {
@@ -773,11 +902,13 @@ void trim_heads_to_stream(std::string& reads_path, size_t head_len, std::vector<
         std::string out;
         while (rest >> rec) {
             std::vector<std::string> rec_tags;
-            if (keep_tags && num_tags5 > 0) {
+            const auto len = var ? var->head_len(rec.seq) : head_len;
+            if ((keep_tags || (record_tags && umi_idx != num_tags5)) && num_tags5 > 0) {
                 rec_tags.resize(num_tags5);
-                auto pos = start_pos;
+                auto pos = var ? tags_start(len) : static_cast<std::ptrdiff_t>(start_pos);
                 for (auto i = size_t{}; i < num_tags5; ++i) {
-                    rec_tags[i] = rec.seq.substr(pos, tag_structure5[i].second);
+                    rec_tags[i] = var ? tag_part(rec.seq, pos, tag_structure5[i].second, len)
+                                      : rec.seq.substr(pos, tag_structure5[i].second);
                     pos += tag_structure5[i].second;
                 }
             }
@@ -787,9 +918,9 @@ void trim_heads_to_stream(std::string& reads_path, size_t head_len, std::vector<
             if (record_tags && num_tags5 > 0 && umi_idx != num_tags5) add_umi_to_read_id(rec.name, rec_tags[umi_idx], true);
             if (keep_tags) tags5.push_back(std::move(rec_tags));
 
-            rec.seq.erase(0, head_len);
+            rec.seq.erase(0, len);
             if constexpr (std::is_same_v<Record, biovoltron::FastqRecord<>>) {
-                rec.qual.erase(0, head_len);
+                rec.qual.erase(0, len);
             }
 
             out.clear();

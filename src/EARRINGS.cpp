@@ -117,6 +117,8 @@ int main(int argc, const char* argv[]) {
         std::vector<std::string> names5, names3;
 
         auto [head_len, adapter3_info] = seat_adapter_auto_detect(ifs_name[0]);  // auto-detect adapter
+        std::optional<Variable5End> var5;
+        if (variable_5end) var5 = learn_variable_5end_from(ifs_name[0], head_len);
 
         // input, output, min_len, thread, adapter, quiet flag
         std::vector<std::string> skewer_args{
@@ -134,7 +136,7 @@ int main(int argc, const char* argv[]) {
             skewer_args.insert(skewer_args.end(), {"--peel3", std::to_string(tags3_kept_on_read)});
         }
 
-        if (head_len > 0) {
+        if (head_len > 0 || var5) {
             skewer_args.insert(skewer_args.begin() + 1, "");  // "" triggers bStdin=true in skewer GetOpt
 
             // A write to the pipe after skewer has stopped reading must fail with
@@ -155,7 +157,7 @@ int main(int argc, const char* argv[]) {
                 try {
                     FILE* wfp = fdopen(pipefd[1], "w");
                     setvbuf(wfp, nullptr, _IOFBF, pipe_buffer_size);
-                    trim_heads_to_stream(ifs_name[0], head_len, tags5, names5, wfp);
+                    trim_heads_to_stream(ifs_name[0], head_len, tags5, names5, wfp, var5 ? &*var5 : nullptr);
                     fclose(wfp);
                 } catch (...) {
                     writer_exc = std::current_exception();
@@ -604,6 +606,14 @@ Skewer with adapter parameters passed by EARRINGS automatically.
             "Record the content of the tags given by -5/-3: the UMI is added to the read ID and "
             "all tags are written to <output>.tags.tsv. Without this option the tags are only "
             "removed from the reads, which also saves a pass over the output for 3' tags.")
+        ("variable_5end",
+         boost::program_options::
+            bool_switch(),
+            "The 5' part before the insert (5' adapter remnant, 5' tags, template-switching "
+            "bases) is not equally long in every read: choose each read's 5' length within 3 "
+            "bases of the detected one, from how the reads' insert starts and 5' parts agree. "
+            "Learns from all reads, which adds one pass over the input. With -5, 5' tags of a read "
+            "with a shorter 5' part are padded with N on the left. --sam still uses the detected length.")
         ("sam",
          boost::program_options::
             value<std::size_t>()->implicit_value(0),
@@ -710,6 +720,7 @@ Skewer with adapter parameters passed by EARRINGS automatically.
         if (vm.count("sam")) {
             sam_cap = vm["sam"].as<std::size_t>();
         }
+        variable_5end = vm["variable_5end"].as<bool>();
 
         std::string fa_ext(".fa"), fasta_ext(".fasta");
         if (ifs_name[0].find(".gz") == ifs_name[0].size() - 3) {
