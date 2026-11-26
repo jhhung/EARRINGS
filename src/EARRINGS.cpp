@@ -117,8 +117,7 @@ int main(int argc, const char* argv[]) {
         std::vector<std::string> names5, names3;
 
         auto [head_len, adapter3_info] = seat_adapter_auto_detect(ifs_name[0]);  // auto-detect adapter
-        std::optional<Variable5End> var5;
-        if (variable_5end) var5 = learn_variable_5end_from(ifs_name[0], head_len);
+        const auto& var5 = learnt_variable_5end;
 
         // input, output, min_len, thread, adapter, quiet flag
         std::vector<std::string> skewer_args{
@@ -613,13 +612,13 @@ Skewer with adapter parameters passed by EARRINGS automatically.
             "bases) is not equally long in every read: choose each read's 5' length within 3 "
             "bases of the detected one, from how the reads' insert starts and 5' parts agree. "
             "Learns from all reads, which adds one pass over the input. With -5, 5' tags of a read "
-            "with a shorter 5' part are padded with N on the left. --sam still uses the detected length.")
+            "with a shorter 5' part are padded with N on the left. With --sam, each read is aligned from its own 5' length.")
         ("sam",
          boost::program_options::
             value<std::size_t>()->implicit_value(0),
             "Also write <output>.sam with each input (untrimmed) read's Tailor "
-            "alignment against the reference: the detected 5' adapter and 5' tags are a "
-            "leading soft-clip, and the trailing soft-clip is the 3' tail plus any 3' tags and adapter. One record "
+            "alignment against the reference: the detected 5' adapter and 5' tags (each read's "
+            "own 5' length with --variable_5end) are a leading soft-clip, and the trailing soft-clip is the 3' tail plus any 3' tags and adapter. One record "
             "per locus; unmapped reads included; records in input order. This reruns "
             "the search pass separately from adapter detection, so it adds real time "
             "on large files. Bare --sam covers the whole input file; pass a number "

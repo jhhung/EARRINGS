@@ -199,8 +199,8 @@ inline std::unique_ptr<std::istream> open_se_reads(const std::string& reads_path
 }
 
 // Run one independent Tailor search per read and write a SAM file (<output>.sam).
-// The reads are the input (untrimmed) reads: the detected 5' length (with 5' tags) is a leading
-// soft-clip, and the trailing soft-clip is the 3' tail plus any 3' tags and
+// The reads are the input (untrimmed) reads: the detected 5' length (with 5' tags), or each read's
+// own with --variable_5end, is a leading soft-clip, and the trailing soft-clip is the 3' tail plus any 3' tags and
 // adapter (sides swapped on '-' strand records). One record per reported locus
 // (NH tag = locus count), unmapped reads included. Records are in input order.
 // Opt-in via --sam; cap is the mapped-read limit for this pass (0 = unlimited,
@@ -209,7 +209,8 @@ inline std::unique_ptr<std::istream> open_se_reads(const std::string& reads_path
 // Known limitation (not a SAM-format violation, left as-is): MAPQ is a crude
 // 255 - tail_len and is not lowered for multi-mappers.
 template <class Tailor, class Index>
-void write_alignment_sam(const std::string& reads_path, const Tailor& tailor, const Index& bidir_index, std::size_t cap) {
+void write_alignment_sam(const std::string& reads_path, const Tailor& tailor, const Index& bidir_index, std::size_t cap,
+                         const Variable5End* var = nullptr) {
     const auto sam_path = output_prefix() + ".sam";
     std::ofstream ofs(sam_path);
     if (!ofs) throw std::runtime_error("Cannot open " + sam_path + " for writing");
@@ -239,6 +240,23 @@ void write_alignment_sam(const std::string& reads_path, const Tailor& tailor, co
     auto records_view = make_input_view(*rfs);
     auto it = records_view.begin();
 
+    // one search per 5' length, otherwise set up as `tailor`
+    std::vector<std::unique_ptr<Tailor>> tailor_at;
+    if (var) {
+        tailor_at.resize(var->hi + 1);
+        for (auto len = var->lo; len <= var->hi; ++len) {
+            auto& t = tailor_at[len] = std::make_unique<Tailor>(tailor.bi_index);
+            t->allow_seed_mismatch = tailor.allow_seed_mismatch;
+            t->strict_mode = tailor.strict_mode;
+            t->editing = tailor.editing;
+            t->seed_len = tailor.seed_len;
+            t->max_multi = tailor.max_multi;
+            t->fix_ext_len = tailor.fix_ext_len;
+            t->skipped_5prime_len = len;
+            t->min_head_pos = len;
+        }
+    }
+
     constexpr auto chunk_size = size_t{16};
     const auto batch_size = chunk_size * thread_num;
     size_t n_reads = 0, n_mapped = 0, n_unmapped = 0;
@@ -264,9 +282,19 @@ void write_alignment_sam(const std::string& reads_path, const Tailor& tailor, co
                 first_token(records[i].name);
                 if (records[i].qual.empty()) records[i].qual.assign(records[i].seq.size(), 'I');
             }
-            const auto results = tailor.search_batch(
-                std::span<const biovoltron::FastqRecord<>>{records.data() + first, count},
-                search_window);
+            // Searched in runs of reads with the same 5' length, each from its own length.
+            std::vector<std::pair<biovoltron::Alignment, biovoltron::Alignment>> results;
+            results.reserve(count);
+            for (size_t run = first; run < first + count;) {
+                const auto len = var ? var->head_len(records[run].seq) : size_t{};
+                auto end = run + 1;
+                while (end < first + count && (var ? var->head_len(records[end].seq) : len) == len) ++end;
+                const auto& part = var ? *tailor_at[len] : tailor;
+                auto found = part.search_batch(
+                    std::span<const biovoltron::FastqRecord<>>{records.data() + run, end - run}, search_window);
+                for (auto& r : found) results.push_back(std::move(r));
+                run = end;
+            }
 
             for (size_t k = 0; k < count; ++k) {
                 const auto i = first + k;
@@ -385,6 +413,9 @@ inline bool count_read_starts_fast(std::streambuf* src, const Variable5End& v,
     return true;
 }
 
+// With --variable_5end, the per-read 5' lengths learnt by the detection (before --sam, which uses them).
+inline std::optional<Variable5End> learnt_variable_5end;
+
 inline Variable5End learn_variable_5end_from(const std::string& reads_path, size_t head_len) {
     auto v = variable_5end_for(head_len);
     if (v.key_len == 0) return v;
@@ -497,11 +528,14 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
 
     // Optional full per-read alignment output, reusing the loaded index / Tailor. Now that the
     // 5' length is known the match starts there: from further in, a chance match past the
-    // insert's 3' end can take the read to another locus.
+    // insert's 3' end can take the read to another locus. With --variable_5end, from each read's own.
+    learnt_variable_5end.reset();
+    if (variable_5end) learnt_variable_5end = learn_variable_5end_from(reads_path, head_len);
     if (sam_cap) {
         tailor.skipped_5prime_len = head_len;
         tailor.min_head_pos = head_len;
-        write_alignment_sam(reads_path, tailor, bidir_index, *sam_cap);
+        write_alignment_sam(reads_path, tailor, bidir_index, *sam_cap,
+                            learnt_variable_5end ? &*learnt_variable_5end : nullptr);
     }
 
     // head_len is either 0 (no 5' extension found in any read) or, thanks to
