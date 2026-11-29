@@ -169,6 +169,49 @@ inline std::string homopolymer_adapter(const std::string& adapter, const size_t 
     return best_len >= min_run ? std::string(std::min(best_len, MAX_RUN), adapter[best]) : adapter;
 }
 
+// The 3' adapter is the first fixed sequence after the insert. The graph ranks its paths by the
+// count of their source k-mer, which can put a second fixed sequence first when random bases
+// (e.g. a UMI) sit between the two: its source is clean, while the first adapter's source can be
+// the end of a highly expressed RNA joined to the adapter start, counted on that RNA's reads only.
+// So each candidate is placed with refine_adapter_start, and among those whose first k-mer is on
+// at least ADAPTER_START_SHARE of the tails the best one is on, the one that starts nearest the
+// insert (smallest median offset in the tails) is taken; ties and variants of one adapter keep
+// the graph's order.
+inline std::string nearest_adapter(
+    const std::vector<std::string>& candidates,
+    const std::vector<std::string>& tails,
+    const size_t k
+) {
+    struct Placed { std::string seq; size_t support; size_t median_pos; };
+    std::vector<Placed> placed;
+    size_t max_support = 0;
+    for (size_t c = 0; c < candidates.size(); ++c) {
+        auto seq = refine_adapter_start(candidates[c], tails, k);
+        if (seq.size() < k) continue;
+        const std::string_view kmer = std::string_view(seq).substr(0, k);
+        std::vector<size_t> pos;
+        for (const auto& t : tails) {
+            if (const auto p = t.find(kmer); p != std::string::npos) pos.push_back(p);
+        }
+        if (pos.empty()) continue;
+        std::nth_element(pos.begin(), pos.begin() + pos.size() / 2, pos.end());
+        placed.push_back({std::move(seq), pos.size(), pos[pos.size() / 2]});
+        max_support = std::max(max_support, pos.size());
+    }
+    if (placed.empty()) return refine_adapter_start(candidates[0], tails, k);
+    const Placed* best = nullptr;
+    for (const auto& p : placed) {
+        if (p.support < ADAPTER_START_SHARE * max_support) continue;
+        if (!best) { best = &p; continue; }
+        // Variants of one adapter (they share a k-mer, e.g. one more base at the 5' end) keep the
+        // graph's order; only a different fixed sequence nearer the insert replaces it.
+        const bool same_adapter = best->seq.find(p.seq.substr(0, k)) != std::string::npos
+                               || p.seq.find(best->seq.substr(0, k)) != std::string::npos;
+        if (!same_adapter && p.median_pos < best->median_pos) best = &p;
+    }
+    return best->seq;
+}
+
 // max_try is set to 5 in sensitive mode
 template<bool IS_SENSITIVE>
 std::pair<std::string, bool> assemble_adapters(
@@ -215,7 +258,7 @@ std::pair<std::string, bool> assemble_adapters(
         return assemble_adapters<IS_SENSITIVE>(original_tails, kmer_size + kmer_step, max_try);
     }
     
-    adapters[0] = refine_adapter_start(adapters[0], original_tails, kmer_size);
+    adapters[0] = nearest_adapter(adapters, original_tails, kmer_size);
 
     // increase k-mer when low complexity adapters are assembled
     if (detect_low_complexity(adapters[0], kmer_size)) {
