@@ -576,6 +576,17 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
 
         std::cout << "3' adapter found: " << adapter3 << '\n';
 
+        // Without -3, a clear offset between the insert end and the adapter is reported:
+        // the data place the bases, but only the user knows whether they are a tag (todo E14).
+        if (tag_structure3.empty()) {
+            const auto [est_len, reliable] = estimate_tags3_len(tails, adapter3);
+            if (reliable && est_len > 0) {
+                std::cout << "[WARN] in most reads the 3' adapter starts " << est_len << " nt after the "
+                          << "aligned part; if these are tag bases (e.g. a UMI or random bases), "
+                          << "declare them with -3\n";
+            }
+        }
+
         // The estimate below is only meaningful when adapter3 was actually
         // assembled from this data; a given or default adapter (above) has
         // no relationship to these reads' tails.
@@ -583,6 +594,10 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
             const auto [est_len, reliable] = estimate_tags3_len(tails, adapter3);
             estimated_tags3_len = est_len;
             std::cout << "estimated tags3 length: " << estimated_tags3_len << '\n';
+            if (reliable && est_len > tags3_total_len) {
+                std::cout << "[WARN] the 3' tags look longer than declared (estimate " << est_len
+                          << " nt, declared " << tags3_total_len << " nt)\n";
+            }
 
             // estimated_tags3_len = how many tag bases sit OUTSIDE adapter3
             // (still on the read after skewer). The remaining innermost bases
