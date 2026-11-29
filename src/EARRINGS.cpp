@@ -120,10 +120,12 @@ int main(int argc, const char* argv[]) {
         const auto& var5 = learnt_variable_5end;
 
         // input, output, min_len, thread, adapter, quiet flag
+        // --min_length is for the insert: the 3' tags still on the read leave it after skewer's
+        // length filter (--peel3, or trim_tags3 with --record_tags), so they are added here.
         std::vector<std::string> skewer_args{
             "skewer",
             "-o", ofs_name[0],
-            "-l", std::to_string(min_length),
+            "-l", std::to_string(min_length + tags3_kept_on_read),
             "-t", std::to_string(thread_num),
             "-x", std::get<0>(adapter3_info).substr(0, MAX_TRIM_ADAPTER_LEN),
             "-r", "0.2",
@@ -521,7 +523,7 @@ Skewer with adapter parameters passed by EARRINGS automatically.
         ("min_length,m",
          boost::program_options::
             value<size_t>()->default_value(0),
-            "Skip the read if the length of the read is less than --min_length after trimming.")
+            "Skip the read if it is shorter than --min_length after trimming, i.e. once the adapter and the tags given by -5/-3 are removed.")
         ("thread,t",
          boost::program_options::
             value<size_t>()->default_value(1),
