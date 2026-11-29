@@ -560,7 +560,7 @@ Skewer with adapter parameters passed by EARRINGS automatically.
         ("max_5adapter_len",
          boost::program_options::
             value<size_t>()->default_value(5),
-            "Maximum possible length of the 5' end adapter.")
+            "Maximum possible length of the 5' end adapter (the bases before the insert that are not declared with -5). 0 keeps every read from its first base (for reads known to start with the insert).")
         ("fix_ext_len",
          boost::program_options::
             value<size_t>()->default_value(0),

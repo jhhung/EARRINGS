@@ -6,11 +6,11 @@ EARRINGS is an efficient and accurate adapter trimmer that entails no a priori a
 
 EARRINGS is a more powerful and capable successor of [PEAT](https://github.com/jhhung/PEAT), which is now deprecated.
 
-Like PEAT, EARRING adapts [skewer](https://github.com/relipmoc/skewer) for single-end read trimming.
+Like PEAT, EARRINGS adapts [skewer](https://github.com/relipmoc/skewer) 0.2.2 for single-end read trimming; the changes made to skewer are listed at the top of `submodules/Biovoltron/include/biovoltron/applications/adapter_trimmer/single_end/skewer/main.hpp`.
 
 ## Requirement
 
-- GNU [g++-8](https://gcc.gnu.org/gcc-8/) or higher (Gtest works with GNU [g++-8](https://gcc.gnu.org/gcc-8/) only )
+- A C++20 compiler, e.g. GNU g++ 11 or higher
 - cmake [3.10.0](https://cmake.org/download/) or higher to build EARRINGS
 - python [3.7](https://www.python.org/downloads/) or higher as well as [numpy](https://numpy.org/) and [pandas](https://pandas.pydata.org/) packages for the benchmarking
 
@@ -44,7 +44,7 @@ This note is written for Single-End mode usage, including two other special mode
 
 ### Residual of 5' end adapter
 
-The Adapter Trimmer is typically used to process the 3' end adapter, but in some datasets, we have observed remnants of the 5' end adapter. In Paired-End mode, it will automatically handle both 5' and 3' adapters through cross-comparison. However, in Single-End mode, accurately identifying the 3' end adapter may be challenging due to the presence of residual 5' end adapter. Therefore, when using Single-End mode, it is essential to verify whether there are remnants of the 5' end adapter. If so, address this issue before running EARRINGS.
+Some datasets keep a few bases of the 5' adapter (or template-switching bases) before the insert. In Paired-End mode both adapters are handled through cross-comparison. In Single-End mode EARRINGS detects the most common 5' length (up to ***--max_5adapter_len***, default 5) and removes it from every read; ***--variable_5end*** chooses it per read when it is not equally long in every read. Known 5' or 3' tags (UMIs, random bases, linkers) are not detected as such: declare them with ***-5*** / ***-3***, so that they are removed (and with ***--record_tags*** kept) instead of being left on the insert. Check the reported 5' length and the warnings in the log for a new protocol.
 
 ### TDMD as 3' end adapter
 
@@ -58,7 +58,7 @@ Build mode generates an index for the source reference sequence (e.g., the entir
 
 Single mode and paired mode are used for single-end reads and paired-end reads respectively. Both of these two modes can auto-detect file types. ([.fa](https://en.wikipedia.org/wiki/FASTA_format)/[.fq](https://en.wikipedia.org/wiki/FASTQ_format), and their [.gz](https://en.wikipedia.org/wiki/FASTQ_format#General_compressors) or [.bam](https://en.wikipedia.org/wiki/Binary_Alignment_Map)/[.ubam](http://129.130.90.13/ion-docs/GUID-C202F9D0-386F-412D-97F9-E4DB77F1BB6E.html))
 
-Outputs are written next to the ***-o*** prefix, whose directory must already exist. BAM input and paired mode also write temporary files to a private directory under ***$TMPDIR*** (***/tmp*** if unset), removed when the run finishes; set ***TMPDIR*** to a disk with enough space for large inputs, e.g. ***TMPDIR=/data/tmp ./EARRINGS paired ...***.
+Outputs are written next to the ***-o*** prefix, whose directory must already exist. BAM input also writes temporary files to a private directory under ***$TMPDIR*** (***/tmp*** if unset), removed when the run finishes; set ***TMPDIR*** to a disk with enough space for large inputs, e.g. ***TMPDIR=/data/tmp ./EARRINGS single ...***.
 
 ### **Build**
 
@@ -126,7 +126,9 @@ Single-End mode parameters
     By default, minimum number of kmers must exceed 10 during assembly adapters. However, if user have confidence that the dataset contains adapters, sensitive mode would be more suitable.</br>
     Under sensitive mode, minimum number of kmers (***--prune_factor***) would not be restricted.
     - --max_5adapter_len arg (=5)</br>
-    Maximum possible length of the 5' end adapter.
+    Maximum possible length of the 5' end adapter (the bases before the insert that are not declared with ***-5***). 0 keeps every read from its first base (for reads known to start with the insert).
+    - --variable_5end</br>
+    The 5' part before the insert (5' adapter remnant, 5' tags, template-switching bases) is not equally long in every read: choose each read's 5' length within 3 bases of the detected one, from how the reads' insert starts and 5' parts agree. Learns from all reads, which adds one pass over the input. With ***-5***, 5' tags of a read with a shorter 5' part are padded with N on the left. With ***--sam***, each read's own 5' length is used. Off by default: on reads whose 5' part is already fixed it changes about 0.01-0.04% of the reads.
     - --fix_ext_len arg (=0)</br>
     Tolerate a mismatch inside the matched region. After a repaired mismatch, keep the match if it runs at least this many more bases, even when it then stops before the read end (0: off, the match must reach the read end). A smaller value rescues more reads whose error is near the end of the match, but also accepts more chance matches, mainly against large genomes. A larger value is stricter, but cannot rescue errors within this many bases of the end. Intended for inserts whose adapter is already removed; on reads that still carry an adapter it can extend a match a few bases into the adapter by chance. A suitable value depends on the read length, the reference size and the error rate, so check it on your own data, e.g. by aligning shuffled copies of the reads as a negative control. When enabled, consider requiring a longer minimum match on large references.
     - -k [ --init_kmer_size ] arg (=10)</br>
@@ -135,7 +137,7 @@ Single-End mode parameters
     The step size for increasing kmer.
   - Trimming
     - -m [ --min_length ] arg (=0)</br>
-    Skip the read if the length of the read is less than ***--min_length*** after trimming.
+    Skip the read if it is shorter than ***--min_length*** after trimming, i.e. once the adapter and the tags given by ***-5*** / ***-3*** are removed.
   - Adapter setting
     - -a [ --adapter ] arg</br>
     Use this 3' adapter instead of detecting one. An empty string (***-a ""***) means the reads have no 3' adapter, so nothing is trimmed. Without ***-a*** the adapter is detected, and nothing is trimmed if none is found, or if it is in fewer than 0.5% of the reads read for the detection and ***--sensitive*** is not set.
@@ -240,7 +242,7 @@ Special Small-RNA Single-End mode parameters
     - -m [ --min_length ] arg (=0)</br>
     Skip the read if the length of the read is less than ***--min_length*** after trimming.
   - Adapter setting
-    - -a [ --adapter1 ] arg (=AGATCGGAAGAGCACACGTCTGAACTCCAGTCAC)</br>
+    - -a [ --adapter ] arg (=AGATCGGAAGAGCACACGTCTGAACTCCAGTCAC)</br>
     Alternative adapter if auto-detect mechanism fails.
 
 ### **Skewer**
