@@ -299,18 +299,16 @@ void write_alignment_sam(const std::string& reads_path, const Tailor& tailor, co
             for (size_t k = 0; k < count; ++k) {
                 const auto i = first + k;
                 const auto& rec = records[i];
-                const auto& [fwd_aln, rev_aln] = results[k];
-                auto fwd_sams = biovoltron::aln_to_sam_list(fwd_aln);
-                auto rev_sams = biovoltron::aln_to_sam_list(rev_aln);
+                // Both strands together, so that NH counts the loci of both.
+                const auto sams = biovoltron::aln_to_sam_list(results[k]);
 
                 std::ostringstream oss;
-                if (fwd_sams.empty() && rev_sams.empty()) {
+                if (sams.empty()) {
                     oss << rec.name << "\t4\t*\t0\t0\t*\t*\t0\t0\t"
                         << rec.seq << '\t' << rec.qual << '\n';
                 } else {
                     mapped[i] = 1;
-                    for (const auto& sam : fwd_sams) emit(oss, sam);
-                    for (const auto& sam : rev_sams) emit(oss, sam);
+                    for (const auto& sam : sams) emit(oss, sam);
                 }
                 lines[i] = oss.str();
             }
