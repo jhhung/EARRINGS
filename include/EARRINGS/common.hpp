@@ -78,24 +78,24 @@ using SampledIndex64 = biovoltron::BidirectionalIndex<false, std::uint64_t, Inde
 // the table is skipped on load, and then the length does not have to match.
 inline constexpr int INDEX_LOOKUP_LEN = 0;
 
-// Shared "genome-scale" cutover: below it SA_INTV=256, above it SA_INTV=16
-// (see pick_sa_intv_bucket), and it also doubles as the 32-bit/64-bit index
-// size_type boundary (see pick_use_64bit_index).
+// Above this size the index uses a 64-bit size_type (see pick_use_64bit_index).
 constexpr std::size_t GENOME_SCALE_BP = 2'000'000'000;
 
 // SA_INTV bucket, chosen at `build` time from the reference's total bp and
 // persisted in the .table file (see EARRINGS.cpp / SE_auto_detect.hpp).
-// Each value is an empirical per-scale winner, not interpolated.
-// Machine-dependent (NUMA, cache size, thread count) -- see sa_intv_bench/.
-// Above GENOME_SCALE_BP: 16, measured on GRCh38 on LSF
-// (lsf/jobs/2026-11-18_sa-intv-grch38; --sam query time rises steadily with
-// SA_INTV, 1024 was ~20x slower than 16). The smaller buckets predate that
-// job and have not been re-measured on LSF.
+// Measured on one host (4-socket Xeon E5-4620 v3; 8 threads on one NUMA node and
+// 32 on two; 2 M reads, plain detection and --sam): hairpins 0.15 Mbp, C. elegans
+// 100 Mbp, rice 0.38 Gbp, zebrafish 1.37 Gbp, GRCh38 3.1 Gbp. A larger SA_INTV
+// only saves memory and slows --sam (each hit is located by walking up to
+// SA_INTV LF steps): 256 was 1.2-3x slower than the values below. Each value is
+// the smallest index whose --sam time is within ~1-6% of the fastest; on the
+// two largest genomes 8 is ~4-8% faster than 16 but needs ~1.5x the memory
+// (GRCh38 8.9 vs 6.0 GB). Output does not depend on SA_INTV.
 struct SaIntvBucket { bool dense; int sa_intv; };
 inline SaIntvBucket pick_sa_intv_bucket(std::size_t total_bp) {
-    if (total_bp <= 100'000)         return {true, 1};
-    if (total_bp <= 80'000'000)      return {false, 16};
-    if (total_bp <= GENOME_SCALE_BP) return {false, 256};
+    if (total_bp <= 100'000)       return {true, 1};
+    if (total_bp <= 80'000'000)    return {false, 4};
+    if (total_bp <= 1'000'000'000) return {false, 8};
     return {false, 16};
 }
 
