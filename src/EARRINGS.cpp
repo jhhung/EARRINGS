@@ -724,33 +724,33 @@ Skewer with adapter parameters passed by EARRINGS automatically.
         variable_5end = vm["variable_5end"].as<bool>();
 
         std::string fa_ext(".fa"), fasta_ext(".fasta");
-        if (ifs_name[0].find(".gz") == ifs_name[0].size() - 3) {
+        if (ifs_name[0].ends_with(".gz")) {
             is_gz_input = true;
             fa_ext.append(".gz");
             fasta_ext.append(".gz");
         }
 
-        if (ifs_name[0].find(".bam") == ifs_name[0].size() - 4) {
+        if (ifs_name[0].ends_with(".bam")) {
             is_bam = true;
             is_fastq = false;
             fa_ext.append(".bam");
             fasta_ext.append(".bam");
         }
-        if (ifs_name[0].find(".ubam") == ifs_name[0].size() - 5) {
+        if (ifs_name[0].ends_with(".ubam")) {
             is_bam = true;
             is_fastq = false;
             fa_ext.append(".ubam");
             fasta_ext.append(".ubam");
         }
-        if (ifs_name[0].find("bam.gz") == ifs_name[0].size() - 6) {
+        if (ifs_name[0].ends_with("bam.gz")) {
             std::cerr << "Error: Bam mode and gz mode are not compatible.\n";
             exit(1);
         }
 
         if (ofs_name[0].empty()) ofs_name[0] = default_output_prefix(ifs_name[0]);
         if (is_bam ||
-            ifs_name[0].find(    fa_ext ) == ifs_name[0].length() -    fa_ext.length() ||
-            ifs_name[0].find( fasta_ext ) == ifs_name[0].length() - fasta_ext.length() ) {
+            ifs_name[0].ends_with(fa_ext) ||
+            ifs_name[0].ends_with(fasta_ext) ) {
             ofs_name[0] += ".fasta";
             is_fastq = false;
         } else {
@@ -895,24 +895,24 @@ adapter removed FastQ/FastA format output files (dual files).
         adapter_cmp_rate = (vm["as_thres"].as<float>() > 0.0 && vm["as_thres"].as<float>() < 1.0) ? vm["as_thres"].as<float>() : 0.8;
 
         std::string fa_ext(".fa"), fasta_ext(".fasta");
-        if (ifs_name[0].find(".gz") == ifs_name[0].size() - 3) {
+        if (ifs_name[0].ends_with(".gz")) {
             is_gz_input = true;
             fa_ext.append(".gz");
             fasta_ext.append(".gz");
         }
-        if (ifs_name[0].find(".bam") == ifs_name[0].size() - 4) {
+        if (ifs_name[0].ends_with(".bam")) {
             is_bam = true;
             is_fastq = false;
             fa_ext.append(".bam");
             fasta_ext.append(".bam");
         }
-        if (ifs_name[0].find(".ubam") == ifs_name[0].size() - 5) {
+        if (ifs_name[0].ends_with(".ubam")) {
             is_bam = true;
             is_fastq = false;
             fa_ext.append(".ubam");
             fasta_ext.append(".ubam");
         }
-        if (ifs_name[0].find("bam.gz") == ifs_name[0].size() - 6) {
+        if (ifs_name[0].ends_with("bam.gz")) {
             std::cerr << "Error: Bam mode and gz mode are not compatible.\n";
             exit(1);
         }
@@ -920,8 +920,8 @@ adapter removed FastQ/FastA format output files (dual files).
         if (ofs_name[0].empty()) ofs_name[0] = default_paired_output_prefix(ifs_name[0]);
         ofs_name[1] = ofs_name[0];
         if (is_bam ||
-            ifs_name[0].find(    fa_ext ) == ifs_name[0].length() -    fa_ext.length() ||
-            ifs_name[0].find( fasta_ext ) == ifs_name[0].length() - fasta_ext.length() ) {
+            ifs_name[0].ends_with(fa_ext) ||
+            ifs_name[0].ends_with(fasta_ext) ) {
             ofs_name[0] += "_1.fasta";
             ofs_name[1] += "_2.fasta";
             is_fastq = false;
@@ -1072,33 +1072,33 @@ and using Skewer to trim the adapter from the reads (default as sensitive mode).
         }
 
         std::string fa_ext(".fa"), fasta_ext(".fasta");
-        if (ifs_name[0].find(".gz") == ifs_name[0].size() - 3) {
+        if (ifs_name[0].ends_with(".gz")) {
             is_gz_input = true;
             fa_ext.append(".gz");
             fasta_ext.append(".gz");
         }
 
-        if (ifs_name[0].find(".bam") == ifs_name[0].size() - 4) {
+        if (ifs_name[0].ends_with(".bam")) {
             is_bam = true;
             is_fastq = false;
             fa_ext.append(".bam");
             fasta_ext.append(".bam");
         }
-        if (ifs_name[0].find(".ubam") == ifs_name[0].size() - 5) {
+        if (ifs_name[0].ends_with(".ubam")) {
             is_bam = true;
             is_fastq = false;
             fa_ext.append(".ubam");
             fasta_ext.append(".ubam");
         }
-        if (ifs_name[0].find("bam.gz") == ifs_name[0].size() - 6) {
+        if (ifs_name[0].ends_with("bam.gz")) {
             std::cerr << "Error: Bam mode and gz mode are not compatible.\n";
             exit(1);
         }
 
         if (ofs_name[0].empty()) ofs_name[0] = default_output_prefix(ifs_name[0]);
         if (is_bam ||
-            ifs_name[0].find(    fa_ext ) == ifs_name[0].length() -    fa_ext.length() ||
-            ifs_name[0].find( fasta_ext ) == ifs_name[0].length() - fasta_ext.length() ) {
+            ifs_name[0].ends_with(fa_ext) ||
+            ifs_name[0].ends_with(fasta_ext) ) {
             ofs_name[0] += ".fasta";
             is_fastq = false;
         } else {
@@ -1200,33 +1200,33 @@ adapter sequence via Skewer (default as sensitive mode).
         min_length = vm["min_length"].as<size_t>();
 
         std::string fa_ext(".fa"), fasta_ext(".fasta");
-        if (ifs_name[0].find(".gz") == ifs_name[0].size() - 3) {
+        if (ifs_name[0].ends_with(".gz")) {
             is_gz_input = true;
             fa_ext.append(".gz");
             fasta_ext.append(".gz");
         }
 
-        if (ifs_name[0].find(".bam") == ifs_name[0].size() - 4) {
+        if (ifs_name[0].ends_with(".bam")) {
             is_bam = true;
             is_fastq = false;
             fa_ext.append(".bam");
             fasta_ext.append(".bam");
         }
-        if (ifs_name[0].find(".ubam") == ifs_name[0].size() - 5) {
+        if (ifs_name[0].ends_with(".ubam")) {
             is_bam = true;
             is_fastq = false;
             fa_ext.append(".ubam");
             fasta_ext.append(".ubam");
         }
-        if (ifs_name[0].find("bam.gz") == ifs_name[0].size() - 6) {
+        if (ifs_name[0].ends_with("bam.gz")) {
             std::cerr << "Error: Bam mode and gz mode are not compatible.\n";
             exit(1);
         }
 
         if (ofs_name[0].empty()) ofs_name[0] = default_output_prefix(ifs_name[0]);
         if (is_bam ||
-            ifs_name[0].find(    fa_ext ) == ifs_name[0].length() -    fa_ext.length() ||
-            ifs_name[0].find( fasta_ext ) == ifs_name[0].length() - fasta_ext.length() ) {
+            ifs_name[0].ends_with(fa_ext) ||
+            ifs_name[0].ends_with(fasta_ext) ) {
             ofs_name[0] += ".fasta";
             is_fastq = false;
         } else {
