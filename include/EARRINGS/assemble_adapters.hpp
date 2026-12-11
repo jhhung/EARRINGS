@@ -9,6 +9,9 @@
 #include <string_view>
 #include <string>
 #include <unordered_map>
+#include <map>
+#include <optional>
+#include <functional>
 #include <range/v3/all.hpp>
 
 namespace EARRINGS {
@@ -34,37 +37,77 @@ bool detect_low_complexity(
     return false;
 }
 
-// Returns {estimated tag3 length, reliable}. The length is the offset at which
-// adapter3's prefix first appears across the tails (i.e. how many tag bases sit
-// outside the assembled adapter). `reliable` is false when the signal is too
-// weak or too flat to base the insert/tag boundary on.
-std::pair<size_t, bool> estimate_tags3_len(
+// Where adapter3 starts in the tails (the soft-clipped part after the aligned
+// insert), i.e. how many bases sit between the insert and the assembled adapter.
+struct Tags3Estimate {
+    size_t len = 0;          // the most common offset
+    bool reliable = false;   // it holds at least half of the tails that contain the adapter
+    // The bases before the adapter at that offset share one base at every
+    // position, each in at least half of those tails: the look of a tail (AA,
+    // UU) rather than of a tag (random bases or a linker of mixed bases).
+    bool tail_like = false;
+    std::string summary;     // the three most common offsets and their shares, for the log
+};
+
+Tags3Estimate estimate_tags3(
     const std::vector<std::string>& tails,
     const std::string& adapter_seq
 ) {
     constexpr size_t CHECK_LEN = 10;
-    if (adapter_seq.size() < CHECK_LEN) return {0, false};
+    auto est = Tags3Estimate{};
+    if (adapter_seq.size() < CHECK_LEN) return est;
 
     const std::string_view adapter_prefix(adapter_seq.data(), CHECK_LEN);
-    std::unordered_map<size_t, size_t> tags3_len_counts;
+    std::map<size_t, size_t> tags3_len_counts;   // ordered: a tie goes to the smaller offset
     for (const auto& tail : tails) {
         if (const auto pos = tail.find(adapter_prefix); pos != std::string::npos) {
             ++tags3_len_counts[pos];
         }
     }
 
-    if (tags3_len_counts.empty()) return {0, false};
+    if (tags3_len_counts.empty()) return est;
 
     size_t matched = 0;
     for (const auto& [pos, cnt] : tags3_len_counts) matched += cnt;
 
     const auto best = ranges::max_element(tags3_len_counts, {}, &std::pair<const size_t, size_t>::second);
+    est.len = best->first;
 
     // The estimate is meaningful only when one offset clearly dominates: a sharp
     // peak means a fixed insert/tag boundary, a flat spread means we are guessing.
-    const bool reliable = best->second * 2 >= matched;   // top offset holds >= half the hits
+    est.reliable = best->second * 2 >= matched;   // top offset holds >= half the hits
 
-    return {best->first, reliable};
+    if (est.len > 0) {
+        std::vector<std::array<size_t, 4>> comp(est.len);
+        for (const auto& tail : tails) {
+            if (tail.find(adapter_prefix) != est.len) continue;
+            for (size_t i = 0; i < est.len; ++i) {
+                switch (tail[i]) {
+                    case 'A': ++comp[i][0]; break; case 'C': ++comp[i][1]; break;
+                    case 'G': ++comp[i][2]; break; case 'T': ++comp[i][3]; break;
+                    default: break;
+                }
+            }
+        }
+        auto top_base = std::optional<size_t>{};
+        est.tail_like = true;
+        for (const auto& c : comp) {
+            const auto top = static_cast<size_t>(ranges::max_element(c) - c.begin());
+            if (c[top] * 2 < best->second || (top_base && *top_base != top)) { est.tail_like = false; break; }
+            top_base = top;
+        }
+    }
+
+    auto by_count = std::vector<std::pair<size_t, size_t>>(tags3_len_counts.begin(), tags3_len_counts.end());
+    ranges::stable_sort(by_count, std::greater<>{}, &std::pair<size_t, size_t>::second);
+    for (size_t i = 0; i < std::min<size_t>(3, by_count.size()); ++i) {
+        if (i) est.summary += ", ";
+        est.summary += std::to_string(by_count[i].first) + " nt "
+            + std::to_string(by_count[i].second * 1000 / matched / 10) + "."
+            + std::to_string(by_count[i].second * 1000 / matched % 10) + "%";
+    }
+    est.summary += " of " + std::to_string(matched) + " tails with the adapter";
+    return est;
 }
 
 // A base next to the adapter's 5' end belongs to the adapter only if it is on

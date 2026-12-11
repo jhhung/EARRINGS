@@ -551,6 +551,7 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
     // tails show that some tag bases were absorbed into adapter3.
     tags3_kept_on_read = tags3_total_len;
     tags3_absorbed_prefix.clear();
+    auto_tags3_len = 0;
 
     if (user_adapter3) {
         // Taken as given, like the declared tags: nothing is estimated from the tails.
@@ -574,14 +575,31 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
 
         std::cout << "3' adapter found: " << adapter3 << '\n';
 
-        // Without -3, a clear offset between the insert end and the adapter is reported:
-        // the data place the bases, but only the user knows whether they are a tag (todo E14).
+        // A homopolymer adapter holds no tag.
+        const auto is_homopolymer = std::get<1>(adapter3_info)
+            && adapter3.find_first_not_of(adapter3[0]) == std::string::npos;
+
+        // Without -3, a clear offset between the insert end and the adapter is cut off as
+        // bases of an undeclared 3' tag (todo E22): the data place the bases, only their use
+        // (a UMI to keep, random bases) needs -3. They are removed, not recorded. Not for
+        // a short or tail-like offset, which reads whose own tails agree can also give.
         if (tag_structure3.empty()) {
-            const auto [est_len, reliable] = estimate_tags3_len(tails, adapter3);
-            if (reliable && est_len > 0) {
-                std::cout << "[WARN] in most reads the 3' adapter starts " << est_len << " nt after the "
-                          << "aligned part; if these are tag bases (e.g. a UMI or random bases), "
-                          << "declare them with -3\n";
+            const auto est = estimate_tags3(tails, adapter3);
+            std::cout << "3' adapter offset after the aligned part: " << est.summary << '\n';
+            if (est.reliable && est.len >= MIN_AUTO_TAGS3_LEN && !est.tail_like && !is_homopolymer
+                    && auto_tags3) {
+                tags3_kept_on_read = est.len;
+                auto_tags3_len = est.len;
+                std::cout << "in most reads the 3' adapter starts " << est.len << " nt after the aligned "
+                          << "part: these bases are removed as an undeclared 3' tag (declare them with "
+                          << "-3 to keep a UMI, or use --no_auto_tag3 to leave them on the reads)\n";
+            } else if (est.reliable && est.len > 0) {
+                std::cout << "[WARN] in most reads the 3' adapter starts " << est.len << " nt after the "
+                          << "aligned part; not removed ("
+                          << (!auto_tags3 ? "--no_auto_tag3"
+                              : est.len < MIN_AUTO_TAGS3_LEN ? "shorter than " + std::to_string(MIN_AUTO_TAGS3_LEN) + " nt"
+                              : is_homopolymer ? "homopolymer adapter" : "the bases look like a tail")
+                          << "); if these are tag bases (e.g. a UMI or random bases), declare them with -3\n";
             }
         }
 
@@ -589,7 +607,10 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
         // assembled from this data; a given or default adapter (above) has
         // no relationship to these reads' tails.
         if (!tag_structure3.empty()) {
-            const auto [est_len, reliable] = estimate_tags3_len(tails, adapter3);
+            const auto est = estimate_tags3(tails, adapter3);
+            const auto est_len = est.len;
+            const auto reliable = est.reliable;
+            std::cout << "3' adapter offset after the aligned part: " << est.summary << '\n';
             estimated_tags3_len = est_len;
             std::cout << "estimated tags3 length: " << estimated_tags3_len << '\n';
             if (reliable && est_len > tags3_total_len) {
@@ -605,9 +626,7 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
             constexpr size_t MIN_REMAINING_ADAPTER_LEN = 10;
             // A match that runs one base into the tag also lowers the estimate by one, so
             // without a clear peak one base less than declared is not read as a base
-            // absorbed by adapter3. A homopolymer adapter holds no tag.
-            const auto is_homopolymer = std::get<1>(adapter3_info)
-                && adapter3.find_first_not_of(adapter3[0]) == std::string::npos;
+            // absorbed by adapter3.
             if (is_homopolymer || (!reliable && estimated_tags3_len + 1 >= tags3_total_len)) {
                 // Signal too weak/flat to locate the insert/tag boundary
                 // (e.g. reads whose own 3' tails spread the offsets). The user
@@ -654,6 +673,14 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
             }
         }
     }
+
+    // One line in every case, so the 3' tag cut can be read from the log.
+    if (!tag_structure3.empty())
+        std::cout << "3' tag length: " << tags3_total_len << " (declared, " << tags3_kept_on_read << " nt cut from the reads)\n";
+    else if (auto_tags3_len > 0)
+        std::cout << "3' tag length: " << auto_tags3_len << " (auto)\n";
+    else
+        std::cout << "3' tag length: 0\n";
 
     std::get<0>(adapter3_info) = adapter3;
 

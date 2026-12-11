@@ -132,8 +132,9 @@ int main(int argc, const char* argv[]) {
             "-k", "3"
         };
         if (std::get<1>(adapter3_info)) skewer_args.emplace_back("-C");
-        // Tags that are not recorded are cut off by skewer itself while it writes each read.
-        if (!record_tags && tags3_kept_on_read > 0) {
+        // Tags that are not recorded (and an undeclared 3' tag, which never is) are cut off by
+        // skewer itself while it writes each read.
+        if ((!record_tags || tag_structure3.empty()) && tags3_kept_on_read > 0) {
             skewer_args.insert(skewer_args.end(), {"--peel3", std::to_string(tags3_kept_on_read)});
         }
 
@@ -601,6 +602,13 @@ Skewer with adapter parameters passed by EARRINGS automatically.
             "The \"UMI\" tag is added to the read ID (ID:UMI); a UMI on both ends is joined "
             "5' part first into one value, and a part that could not be read is filled with N. "
             "Example: \"UMI:6,cell_bc:8\"")
+        ("no_auto_tag3",
+         boost::program_options::
+            bool_switch(),
+            "Without -3, EARRINGS removes the bases between the insert and a detected 3' adapter as an "
+            "undeclared 3' tag when most reads have the adapter at the same offset (at least 2 nt, "
+            "not tail-like bases); they are not recorded. This option only reports the offset instead, "
+            "as earlier versions did.")
         ("record_tags",
          boost::program_options::
             bool_switch(),
@@ -712,6 +720,7 @@ Skewer with adapter parameters passed by EARRINGS automatically.
         }
 
         record_tags = vm["record_tags"].as<bool>();
+        auto_tags3 = !vm["no_auto_tag3"].as<bool>();
         if (!record_tags && (umi_index(tag_structure5) != tag_structure5.size() || umi_index(tag_structure3) != tag_structure3.size())) {
             std::cout << "[WARN] a UMI is declared but --record_tags is not set; the UMI will be removed "
                       << "from the reads but not recorded (add --record_tags to put it in the read ID "

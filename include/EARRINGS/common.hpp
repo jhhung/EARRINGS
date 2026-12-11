@@ -143,6 +143,11 @@ size_t estimated_tags3_len(0);
 // tags3_kept_on_read + tags3_absorbed_prefix.size() == tags3_total_len, except
 // when extraction is disabled (unreliable estimate) where both are empty/0.
 size_t tags3_kept_on_read(0);
+// Without -3, a clear adapter offset of at least MIN_AUTO_TAGS3_LEN nt is cut off as an undeclared
+// 3' tag (todo E22; only removed, never recorded), unless --no_auto_tag3. auto_tags3_len is that length.
+constexpr size_t MIN_AUTO_TAGS3_LEN = 2;
+bool auto_tags3(true);
+size_t auto_tags3_len(0);
 std::string tags3_absorbed_prefix;
 // Set once trim_heads_to_stream has put the 5' UMI into the read IDs, so
 // trim_tags3 appends the 3' UMI to it instead of starting a new field.
