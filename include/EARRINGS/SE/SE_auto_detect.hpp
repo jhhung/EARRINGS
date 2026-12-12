@@ -91,7 +91,7 @@ inline size_t most_common_head_len(const std::vector<Head>& heads, const std::st
 // thread count or timing. The third value is the length of that prefix (all
 // reads read, if the input ended first): the detection sample.
 template<class IFStream, class Tailor>
-std::tuple<std::vector<Head>, std::vector<std::string>, size_t> tailor_pipeline(
+std::tuple<std::vector<Head>, std::vector<std::string>, size_t, std::vector<std::string>> tailor_pipeline(
     IFStream &&ifs, Tailor &&tailor
 ) {
     constexpr auto npos = std::numeric_limits<uint32_t>::max();
@@ -169,19 +169,23 @@ std::tuple<std::vector<Head>, std::vector<std::string>, size_t> tailor_pipeline(
     std::vector<Head> heads;
     std::vector<std::string> tails;
     tails.reserve(std::min(target_tails, num_tails.load()));
+    std::vector<std::string> tail_pre;   // per tail: the last aligned bases before it (see estimate_tags3)
     std::unordered_set<std::string> taken_reads;
     auto sample_reads = next_read_idx;  // the input ended before target_tails
     for (auto& hit : all_hits) {
         if (tails.size() >= target_tails) break;
         if (hit.tail) {
             if (!taken_reads.insert(hit.seq).second) continue;
+            const auto start = hit.head_pos == npos ? size_t{} : hit.head_pos;
+            const auto pre_len = std::min(TAGS3_MAX_BORROW, hit.tail_pos > start ? hit.tail_pos - start : size_t{});
+            tail_pre.push_back(hit.seq.substr(hit.tail_pos - pre_len, pre_len));
             tails.push_back(std::move(*hit.tail));
             if (tails.size() == target_tails) sample_reads = hit.read_idx + 1;
         }
         if (hit.head_pos != npos) heads.push_back({hit.head_pos, hit.tail_pos, std::move(hit.seq)});
     }
 
-    return {std::move(heads), std::move(tails), sample_reads};
+    return {std::move(heads), std::move(tails), sample_reads, std::move(tail_pre)};
 }
 
 // Open the SE reads (plain or gzip) as an istream.
@@ -476,6 +480,7 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
 
     std::vector<Head> heads;
     std::vector<std::string> tails;
+    std::vector<std::string> tail_pre;
     auto sample_reads = size_t{};
     if (is_gz_input) {
         boost::iostreams::filtering_istream ifs;
@@ -487,13 +492,18 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
         ifs.push(*src);
         if (!ifs.good()) throw std::runtime_error("Can't open input gz stream normally\n");
 
-        std::tie(heads, tails, sample_reads) = tailor_pipeline(ifs, tailor);
+        std::tie(heads, tails, sample_reads, tail_pre) = tailor_pipeline(ifs, tailor);
     } else {
         std::ifstream ifs(reads_path);
         if (!ifs.is_open() || !ifs.good()) throw std::runtime_error("Can't open input file normally\n");
 
-        std::tie(heads, tails, sample_reads) = tailor_pipeline(ifs, tailor);
+        std::tie(heads, tails, sample_reads, tail_pre) = tailor_pipeline(ifs, tailor);
     }
+
+    // The assembly drops short tails, so each tail is paired here with the aligned bases before it.
+    std::vector<std::pair<std::string, std::string>> pre_tails;
+    pre_tails.reserve(tails.size());
+    for (size_t i = 0; i < tails.size(); ++i) pre_tails.emplace_back(tail_pre[i], tails[i]);
 
     std::string adapter3;
     std::pair<std::string, bool> adapter3_info;
@@ -584,7 +594,7 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
         // (a UMI to keep, random bases) needs -3. They are removed, not recorded. Not for
         // a short or tail-like offset, which reads whose own tails agree can also give.
         if (tag_structure3.empty()) {
-            const auto est = estimate_tags3(tails, adapter3);
+            const auto est = estimate_tags3(tails, adapter3, &pre_tails);
             std::cout << "3' adapter offset after the aligned part: " << est.summary << '\n';
             if (est.reliable && est.len >= MIN_AUTO_TAGS3_LEN && !est.tail_like && !is_homopolymer
                     && auto_tags3) {

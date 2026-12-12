@@ -47,11 +47,25 @@ struct Tags3Estimate {
     // UU) rather than of a tag (random bases or a linker of mixed bases).
     bool tail_like = false;
     std::string summary;     // the three most common offsets and their shares, for the log
+    std::string summary_note;   // when the offset was moved by the fixed first bases (below)
 };
 
+// At most this many tag bases are looked for at the end of the aligned part (see estimate_tags3).
+static constexpr size_t TAGS3_MAX_BORROW = 3;
+// A tag position is fixed (a linker base) when one base is on this share of the tails.
+static constexpr double TAGS3_FIXED_SHARE = 0.9;
+
+// pre_tails (optional): each tail with the last TAGS3_MAX_BORROW aligned bases before it.
+// A 3' tag that starts with fixed bases (a linker) runs into the alignment wherever the reference
+// after the insert starts with the same bases, and for an abundant RNA that moves most reads by
+// the same 1-3 nt; a tail moves them the other way. So when no offset holds half of the tails,
+// an offset L also counts the reads at L - m whose last m aligned bases are the fixed first m
+// bases of the tails at L, and (with all 3 first bases fixed) the reads at L + t whose tail has
+// those bases after t bases. Random tag bases are not fixed, so nothing is moved.
 Tags3Estimate estimate_tags3(
     const std::vector<std::string>& tails,
-    const std::string& adapter_seq
+    const std::string& adapter_seq,
+    const std::vector<std::pair<std::string, std::string>>* pre_tails = nullptr
 ) {
     constexpr size_t CHECK_LEN = 10;
     auto est = Tags3Estimate{};
@@ -77,6 +91,54 @@ Tags3Estimate estimate_tags3(
     // peak means a fixed insert/tag boundary, a flat spread means we are guessing.
     est.reliable = best->second * 2 >= matched;   // top offset holds >= half the hits
 
+    if (!est.reliable && pre_tails) {
+        // Offsets and their fixed leading bases, from the paired tails.
+        std::map<size_t, std::vector<const std::pair<std::string, std::string>*>> at;
+        for (const auto& pt : *pre_tails)
+            if (const auto pos = pt.second.find(adapter_prefix); pos != std::string::npos) at[pos].push_back(&pt);
+        auto best_len = est.len;
+        auto best_support = best->second;
+        for (const auto& [len, group] : at) {
+            if (len == 0) continue;
+            std::string fixed;   // the leading bases of the tails at len that are fixed
+            for (size_t i = 0; i < std::min(TAGS3_MAX_BORROW, len); ++i) {
+                std::array<size_t, 4> c{};
+                for (const auto* pt : group) switch (pt->second[i]) {
+                    case 'A': ++c[0]; break; case 'C': ++c[1]; break;
+                    case 'G': ++c[2]; break; case 'T': ++c[3]; break; default: break;
+                }
+                const auto top = static_cast<size_t>(ranges::max_element(c) - c.begin());
+                if (c[top] < TAGS3_FIXED_SHARE * group.size()) break;
+                fixed += "ACGT"[top];
+            }
+            auto support = tags3_len_counts.contains(len) ? tags3_len_counts.at(len) : size_t{};
+            for (size_t m = 1; m <= fixed.size() && m <= len; ++m) {
+                const auto it = at.find(len - m);
+                if (it == at.end()) continue;
+                for (const auto* pt : it->second)
+                    if (pt->first.size() >= m && pt->first.compare(pt->first.size() - m, m, fixed, 0, m) == 0) ++support;
+            }
+            // A read with a t nt tail has the fixed bases t bases into its tail.
+            if (fixed.size() >= TAGS3_MAX_BORROW) {
+                for (size_t t = 1; t <= TAGS3_MAX_BORROW; ++t) {
+                    const auto it = at.find(len + t);
+                    if (it == at.end()) continue;
+                    for (const auto* pt : it->second)
+                        if (pt->second.compare(t, fixed.size(), fixed) == 0) ++support;
+                }
+            }
+            // Fixed bases can be read either way (a linker base taken as a tail, or as run into by
+            // the alignment), so the longest offset that explains half of the tails is taken.
+            if (support * 2 >= matched) { best_support = support; best_len = len; }
+        }
+        if (best_support * 2 >= matched) {
+            est.len = best_len;
+            est.reliable = true;
+            est.summary_note = "; " + std::to_string(best_len) + " nt with the reads moved by its fixed first bases: "
+                + std::to_string(best_support * 1000 / matched / 10) + "." + std::to_string(best_support * 1000 / matched % 10) + "%";
+        }
+    }
+
     // A tag base that happens to follow the insert in the reference makes the match longer and the
     // offset shorter (on a genome, with many loci to choose from, on about a third of the reads), while
     // a tail makes it longer. So a peak that falls short of half but has little on its longer side is
@@ -88,6 +150,7 @@ Tags3Estimate estimate_tags3(
     }
 
     if (est.len > 0) {
+        const auto at_len = tags3_len_counts.contains(est.len) ? tags3_len_counts.at(est.len) : size_t{};
         std::vector<std::array<size_t, 4>> comp(est.len);
         for (const auto& tail : tails) {
             if (tail.find(adapter_prefix) != est.len) continue;
@@ -100,10 +163,11 @@ Tags3Estimate estimate_tags3(
             }
         }
         auto top_base = std::optional<size_t>{};
-        est.tail_like = true;
+        est.tail_like = at_len > 0;
         for (const auto& c : comp) {
+            if (!est.tail_like) break;
             const auto top = static_cast<size_t>(ranges::max_element(c) - c.begin());
-            if (c[top] * 2 < best->second || (top_base && *top_base != top)) { est.tail_like = false; break; }
+            if (c[top] * 2 < at_len || (top_base && *top_base != top)) { est.tail_like = false; break; }
             top_base = top;
         }
     }
@@ -117,6 +181,7 @@ Tags3Estimate estimate_tags3(
             + std::to_string(by_count[i].second * 1000 / matched % 10) + "%";
     }
     est.summary += " of " + std::to_string(matched) + " tails with the adapter";
+    est.summary += est.summary_note;
     return est;
 }
 
