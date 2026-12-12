@@ -77,6 +77,16 @@ Tags3Estimate estimate_tags3(
     // peak means a fixed insert/tag boundary, a flat spread means we are guessing.
     est.reliable = best->second * 2 >= matched;   // top offset holds >= half the hits
 
+    // A tag base that happens to follow the insert in the reference makes the match longer and the
+    // offset shorter (on a genome, with many loci to choose from, on about a third of the reads), while
+    // a tail makes it longer. So a peak that falls short of half but has little on its longer side is
+    // taken too: the spread is reads that ran into the tag.
+    if (!est.reliable) {
+        const auto next = tags3_len_counts.find(est.len + 1);
+        const auto longer = next == tags3_len_counts.end() ? size_t{} : next->second;
+        est.reliable = best->second * 20 >= matched * 9 && longer * 4 < best->second;
+    }
+
     if (est.len > 0) {
         std::vector<std::array<size_t, 4>> comp(est.len);
         for (const auto& tail : tails) {
@@ -117,6 +127,9 @@ Tags3Estimate estimate_tags3(
 // end, a tail, a random tag base) is joined to it, and an adapter start that
 // most tails carry is dropped when its count is below PRUNE_FACTOR.
 static constexpr double ADAPTER_START_SHARE = 0.5;
+// The base the adapter starts with (kept or added) needs this share of the tails that have a base
+// before the k-mer after it.
+static constexpr double ADAPTER_FIRST_BASE_SHARE = 0.9;
 // The 5' extension also needs this share of all tails behind the base.
 static constexpr double ADAPTER_START_MIN_SUPPORT = 0.01;
 
@@ -159,20 +172,33 @@ inline std::string refine_adapter_start(
     if (adapter.size() < k + 1 || tails.empty()) return adapter;
 
     size_t first = 0;
+    std::vector<double> share;
     for (size_t i = 0; i < k && i + 1 + k <= adapter.size(); ++i) {
         const auto [pre, total] = preceding_bases(tails, std::string_view(adapter).substr(i + 1, k));
         size_t on_base = 0;
         for (size_t b = 0; b < 4; ++b) if (acgt[b] == adapter[i]) on_base = pre[b];
+        // Among the tails with a base before the k-mer: where the alignment ran into the adapter
+        // (its first bases happen to follow the insert in the reference) the tail starts with the k-mer.
+        const auto with_base = pre[0] + pre[1] + pre[2] + pre[3] + pre[4];
+        share.push_back(with_base ? double(on_base) / with_base : 0.0);
         if (total == 0 || on_base < ADAPTER_START_SHARE * total) first = i + 1;
     }
-    if (first > 0) return adapter.substr(first);
+    // The first base kept must be on ADAPTER_FIRST_BASE_SHARE of the tails with a base there: a
+    // biased random base next to the adapter (NEXTflex 4N: C on 50-75% of the reads) passes the
+    // share above, while an adapter base is on nearly all of them.
+    if (first > 0) {
+        while (first < share.size() && share[first] < ADAPTER_FIRST_BASE_SHARE) ++first;
+        return adapter.substr(first);
+    }
 
     std::string seq = adapter;
     const auto min_support = ADAPTER_START_MIN_SUPPORT * tails.size();
     for (size_t step = 0; step < 32; ++step) {
         const auto [pre, total] = preceding_bases(tails, std::string_view(seq).substr(0, k));
         const auto best = static_cast<size_t>(std::max_element(pre.begin(), pre.begin() + 4) - pre.begin());
-        if (pre[best] == 0 || pre[best] < min_support || pre[best] < ADAPTER_START_SHARE * total) break;
+        const auto with_base = pre[0] + pre[1] + pre[2] + pre[3] + pre[4];
+        if (pre[best] == 0 || pre[best] < min_support || pre[best] < ADAPTER_START_SHARE * total
+                || pre[best] < ADAPTER_FIRST_BASE_SHARE * with_base) break;
         seq.insert(seq.begin(), acgt[best]);
     }
     return seq;
