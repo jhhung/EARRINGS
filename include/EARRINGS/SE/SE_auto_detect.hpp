@@ -637,14 +637,16 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
             // A match that runs one base into the tag also lowers the estimate by one, so
             // without a clear peak one base less than declared is not read as a base
             // absorbed by adapter3.
-            if (is_homopolymer || (!reliable && estimated_tags3_len + 1 >= tags3_total_len)) {
+            // The 45% peak rule is not enough here: with a fixed linker an abundant RNA can put most
+            // reads one base short (a match into the linker), which is that same peak.
+            if (is_homopolymer || (!est.majority && estimated_tags3_len + 1 >= tags3_total_len)) {
                 // Signal too weak/flat to locate the insert/tag boundary
                 // (e.g. reads whose own 3' tails spread the offsets). The user
                 // declared the structure, so take it as given: all declared
                 // tag bases sit on the read between the insert and adapter3.
                 // Dropping the tags instead would leave them on every insert,
                 // where they read as a tail.
-                if (!reliable) {
+                if (!est.majority) {
                     std::cout << "[WARN] 3' tag position could not be estimated reliably "
                               << "(estimate " << estimated_tags3_len << " nt); using the declared "
                               << tags3_total_len << " nt\n";

@@ -42,6 +42,7 @@ bool detect_low_complexity(
 struct Tags3Estimate {
     size_t len = 0;          // the most common offset
     bool reliable = false;   // it holds at least half of the tails that contain the adapter
+    bool majority = false;   // it holds half of them itself, not only by the 45% peak rule below
     // The bases before the adapter at that offset share one base at every
     // position, each in at least half of those tails: the look of a tail (AA,
     // UU) rather than of a tag (random bases or a linker of mixed bases).
@@ -90,6 +91,7 @@ Tags3Estimate estimate_tags3(
     // The estimate is meaningful only when one offset clearly dominates: a sharp
     // peak means a fixed insert/tag boundary, a flat spread means we are guessing.
     est.reliable = best->second * 2 >= matched;   // top offset holds >= half the hits
+    est.majority = est.reliable;
 
     if (!est.reliable && pre_tails) {
         // Offsets and their fixed leading bases, from the paired tails.
