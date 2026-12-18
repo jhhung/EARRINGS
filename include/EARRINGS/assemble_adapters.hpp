@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <string_view>
+#include <iostream>
 #include <string>
 #include <unordered_map>
 #include <map>
@@ -203,16 +204,30 @@ static constexpr double ADAPTER_START_MIN_SUPPORT = 0.01;
 // Among the tails containing `kmer`, count those in which its first occurrence
 // is preceded by each base (index 0-3: A C G T, 4: other) and those starting
 // with it. Returns {per-base counts, total containing}.
+// tail_pre (optional, one per tail, in the order of tails): the aligned bases before each tail.
+// A tail that starts with the k-mer is then counted in ran_into by its last aligned base: where
+// the reference after the insert has the adapter's first base, the alignment runs into it.
 inline std::pair<std::array<size_t, 5>, size_t> preceding_bases(
-    const std::vector<std::string>& tails, std::string_view kmer
+    const std::vector<std::string>& tails, std::string_view kmer,
+    const std::vector<std::string>* tail_pre = nullptr, std::array<size_t, 4>* ran_into = nullptr
 ) {
     std::array<size_t, 5> pre{};
     size_t total = 0;
-    for (const auto& t : tails) {
+    for (size_t ti = 0; ti < tails.size(); ++ti) {
+        const auto& t = tails[ti];
         const auto pos = t.find(kmer);
         if (pos == std::string::npos) continue;
         ++total;
-        if (pos == 0) continue;
+        if (pos == 0) {
+            if (tail_pre && ran_into && ti < tail_pre->size() && !(*tail_pre)[ti].empty()) {
+                switch ((*tail_pre)[ti].back()) {
+                    case 'A': ++(*ran_into)[0]; break; case 'C': ++(*ran_into)[1]; break;
+                    case 'G': ++(*ran_into)[2]; break; case 'T': ++(*ran_into)[3]; break;
+                    default: break;
+                }
+            }
+            continue;
+        }
         switch (t[pos - 1]) {
             case 'A': ++pre[0]; break;
             case 'C': ++pre[1]; break;
@@ -230,26 +245,42 @@ inline std::pair<std::array<size_t, 5>, size_t> preceding_bases(
 //  - if nothing was dropped, extend 5' while one base precedes the first k-mer
 //    on at least that share of the tails containing it (and on at least
 //    ADAPTER_START_MIN_SUPPORT of all tails).
+// tail_pre (optional): see preceding_bases. A base is then also on the tails whose alignment ran
+// into it (the tail starts with the k-mer after it and the last aligned base is that base): the
+// RealSeq adapter starts with T, which follows miR-16, miR-21 and let-7a in their hairpins, so on
+// plasma reads aligned to the hairpins most tails start with the k-mer after the T.
 inline std::string refine_adapter_start(
     const std::string& adapter,
     const std::vector<std::string>& tails,
-    const size_t k
+    const size_t k,
+    const std::vector<std::string>* tail_pre = nullptr,
+    size_t* ran_kept = nullptr   // out: how many leading bases were kept or added only by those reads
 ) {
     static constexpr std::array<char, 4> acgt = {'A', 'C', 'G', 'T'};
+    if (ran_kept) *ran_kept = 0;
     if (adapter.size() < k + 1 || tails.empty()) return adapter;
 
-    size_t first = 0;
+    size_t first = 0, first_without_ran = 0;
     std::vector<double> share;
     for (size_t i = 0; i < k && i + 1 + k <= adapter.size(); ++i) {
-        const auto [pre, total] = preceding_bases(tails, std::string_view(adapter).substr(i + 1, k));
-        size_t on_base = 0;
-        for (size_t b = 0; b < 4; ++b) if (acgt[b] == adapter[i]) on_base = pre[b];
+        std::array<size_t, 4> ran{};
+        const auto [pre, total] = preceding_bases(tails, std::string_view(adapter).substr(i + 1, k), tail_pre, &ran);
+        size_t on_base = 0, ran_on_base = 0;
+        for (size_t b = 0; b < 4; ++b) if (acgt[b] == adapter[i]) { on_base = pre[b]; ran_on_base = ran[b]; }
+        if (total == 0 || on_base < ADAPTER_START_SHARE * total) first_without_ran = i + 1;
         // Among the tails with a base before the k-mer: where the alignment ran into the adapter
         // (its first bases happen to follow the insert in the reference) the tail starts with the k-mer.
         const auto with_base = pre[0] + pre[1] + pre[2] + pre[3] + pre[4];
         share.push_back(with_base ? double(on_base) / with_base : 0.0);
-        if (total == 0 || on_base < ADAPTER_START_SHARE * total) first = i + 1;
+        if (total == 0 || on_base + ran_on_base < ADAPTER_START_SHARE * total) first = i + 1;
     }
+    // A base kept only by the reads that ran into it must still pass the share below.
+    while (first < first_without_ran && share[first] < ADAPTER_FIRST_BASE_SHARE) ++first;
+    if (first < first_without_ran && ran_kept) *ran_kept = first_without_ran - first;
+    if (first < first_without_ran)
+        std::cout << "adapter start: " << adapter.substr(first, first_without_ran - first)
+                  << " kept with the reads whose alignment ran into it\n";
+    if (first == 0 && first_without_ran > 0) return adapter;
     // The first base kept must be on ADAPTER_FIRST_BASE_SHARE of the tails with a base there: a
     // biased random base next to the adapter (NEXTflex 4N: C on 50-75% of the reads) passes the
     // share above, while an adapter base is on nearly all of them.
@@ -260,12 +291,19 @@ inline std::string refine_adapter_start(
 
     std::string seq = adapter;
     const auto min_support = ADAPTER_START_MIN_SUPPORT * tails.size();
+    bool ran_added = false;
     for (size_t step = 0; step < 32; ++step) {
-        const auto [pre, total] = preceding_bases(tails, std::string_view(seq).substr(0, k));
+        std::array<size_t, 4> ran{};
+        const auto [pre, total] = preceding_bases(tails, std::string_view(seq).substr(0, k), tail_pre, &ran);
         const auto best = static_cast<size_t>(std::max_element(pre.begin(), pre.begin() + 4) - pre.begin());
         const auto with_base = pre[0] + pre[1] + pre[2] + pre[3] + pre[4];
-        if (pre[best] == 0 || pre[best] < min_support || pre[best] < ADAPTER_START_SHARE * total
+        if (pre[best] == 0 || pre[best] < min_support || pre[best] + ran[best] < ADAPTER_START_SHARE * total
                 || pre[best] < ADAPTER_FIRST_BASE_SHARE * with_base) break;
+        if (pre[best] < ADAPTER_START_SHARE * total) {
+            std::cout << "adapter start: " << acgt[best] << " added with the reads whose alignment ran into it\n";
+            ran_added = true;
+        }
+        if (ran_added && ran_kept) ++*ran_kept;
         seq.insert(seq.begin(), acgt[best]);
     }
     return seq;
@@ -305,6 +343,39 @@ inline std::string homopolymer_adapter(const std::string& adapter, const size_t 
     return best_len >= min_run ? std::string(std::min(best_len, MAX_RUN), adapter[best]) : adapter;
 }
 
+// The 3' adapter is the first fixed sequence after the insert, so a run of one base (poly(A)) that
+// most tails carry between the insert and the assembled adapter is the adapter: SMARTer adds
+// poly(A) to the RNA and primes from it, and its Illumina adapter follows the run. With few miRNA
+// reads the graph can rank the adapter after the run first. Returns the base of the run, or 0.
+// The run must start within the first LEAD_MAX_START bases of the tail (a tail or a base the
+// alignment did not take can come first) and be at least LEAD_MIN_RUN long, in at least half of
+// the tails that hold the adapter's first k-mer.
+inline char homopolymer_before_adapter(
+    const std::vector<std::string>& tails,
+    const std::string& adapter,
+    const size_t k
+) {
+    static constexpr size_t LEAD_MIN_RUN = 10, LEAD_MAX_START = 3;
+    if (adapter.size() < k) return 0;
+    const std::string_view kmer(adapter.data(), k);
+    std::array<size_t, 4> runs{};
+    size_t total = 0;
+    for (const auto& t : tails) {
+        const auto pos = t.find(kmer);
+        if (pos == std::string::npos) continue;
+        ++total;
+        for (size_t s = 0; s <= LEAD_MAX_START && s + LEAD_MIN_RUN <= pos; ++s) {
+            const auto c = t[s];
+            if (t.find_first_not_of(c, s) < s + LEAD_MIN_RUN) continue;
+            const auto b = std::string_view("ACGT").find(c);
+            if (b != std::string_view::npos) ++runs[b];
+            break;
+        }
+    }
+    const auto top = static_cast<size_t>(ranges::max_element(runs) - runs.begin());
+    return total > 0 && runs[top] * 2 >= total ? "ACGT"[top] : 0;
+}
+
 // The 3' adapter is the first fixed sequence after the insert. The graph ranks its paths by the
 // count of their source k-mer, which can put a second fixed sequence first when random bases
 // (e.g. a UMI) sit between the two: its source is clean, while the first adapter's source can be
@@ -316,15 +387,18 @@ inline std::string homopolymer_adapter(const std::string& adapter, const size_t 
 inline std::string nearest_adapter(
     const std::vector<std::string>& candidates,
     const std::vector<std::string>& tails,
-    const size_t k
+    const size_t k,
+    const std::vector<std::string>* tail_pre = nullptr
 ) {
     struct Placed { std::string seq; size_t support; size_t median_pos; };
     std::vector<Placed> placed;
     size_t max_support = 0;
     for (size_t c = 0; c < candidates.size(); ++c) {
-        auto seq = refine_adapter_start(candidates[c], tails, k);
-        if (seq.size() < k) continue;
-        const std::string_view kmer = std::string_view(seq).substr(0, k);
+        size_t ran_kept = 0;
+        auto seq = refine_adapter_start(candidates[c], tails, k, tail_pre, &ran_kept);
+        if (seq.size() < ran_kept + k) continue;
+        // Tails whose alignment ran into the first bases do not hold them: placed after them.
+        const std::string_view kmer = std::string_view(seq).substr(ran_kept, k);
         std::vector<size_t> pos;
         for (const auto& t : tails) {
             if (const auto p = t.find(kmer); p != std::string::npos) pos.push_back(p);
@@ -334,7 +408,7 @@ inline std::string nearest_adapter(
         placed.push_back({std::move(seq), pos.size(), pos[pos.size() / 2]});
         max_support = std::max(max_support, pos.size());
     }
-    if (placed.empty()) return refine_adapter_start(candidates[0], tails, k);
+    if (placed.empty()) return refine_adapter_start(candidates[0], tails, k, tail_pre);
     const Placed* best = nullptr;
     for (const auto& p : placed) {
         if (p.support < ADAPTER_START_SHARE * max_support) continue;
@@ -353,7 +427,8 @@ template<bool IS_SENSITIVE>
 std::pair<std::string, bool> assemble_adapters(
     std::vector<std::string>& tails, 
     const size_t kmer_size = init_kmer_size,
-    const size_t max_try = 3
+    const size_t max_try = 3,
+    const std::vector<std::string>* tail_pre = nullptr   // see preceding_bases; in the order of tails
 ) {
 	std::vector<std::string> adapters;
     auto original_tails = tails;
@@ -391,17 +466,17 @@ std::pair<std::string, bool> assemble_adapters(
         if (kmer_size >= MAX_KMER) {
             return std::make_pair("", false);
         }
-        return assemble_adapters<IS_SENSITIVE>(original_tails, kmer_size + kmer_step, max_try);
+        return assemble_adapters<IS_SENSITIVE>(original_tails, kmer_size + kmer_step, max_try, tail_pre);
     }
     
-    adapters[0] = nearest_adapter(adapters, original_tails, kmer_size);
+    adapters[0] = nearest_adapter(adapters, original_tails, kmer_size, tail_pre);
 
     // increase k-mer when low complexity adapters are assembled
     if (detect_low_complexity(adapters[0], kmer_size)) {
         if (kmer_size >= MAX_KMER) {
             return std::make_pair(adapters[0], true);
         } else {
-            auto tmp_adapter = std::get<0>(assemble_adapters<IS_SENSITIVE>(original_tails, kmer_size + kmer_step, max_try));
+            auto tmp_adapter = std::get<0>(assemble_adapters<IS_SENSITIVE>(original_tails, kmer_size + kmer_step, max_try, tail_pre));
             if (tmp_adapter.empty()) {
                 return std::make_pair(adapters[0], true);
             }

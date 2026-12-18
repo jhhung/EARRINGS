@@ -64,6 +64,14 @@ struct Head {
 // Two kinds of match say nothing about the 5' end, and are common on a large reference:
 // one that is as short as the seed allows, which is often a chance match, and one that runs
 // past the start of the adapter, as in an adapter dimer. If no read is left, all reads count.
+// Of these, only reads whose match ends where the insert ends say where it starts: the adapter
+// follows the match at the most common offset (the 3' tag), or up to TAGS3_MAX_BORROW bases
+// earlier where the match ran into it. A match of only part of the insert, common for other
+// small RNAs on a genome, leaves bases before and after it that are not tags. The rule needs a
+// clear adapter position: at least a third of the reads with the adapter have it there (on
+// chimeric reads, where a target RNA follows the miRNA, 4-27%; on small RNA-seq 48-70%), and an
+// adapter that is not a run of one base (poly(A): inserts ending in that base blur where it
+// starts). Otherwise, or if no read has the adapter there, the reads above count.
 inline size_t most_common_head_len(const std::vector<Head>& heads, const std::string& adapter) {
     const auto start = adapter.substr(0, init_kmer_size);
     const auto has_vote = [&](const Head& head) {
@@ -72,9 +80,37 @@ inline size_t most_common_head_len(const std::vector<Head>& heads, const std::st
         return adapter_pos == std::string::npos || adapter_pos + start.size() > head.tail_pos;
     };
     const auto any_vote = ranges::any_of(heads, has_vote);
+    // Adapter position after the match, shifted by TAGS3_MAX_BORROW so that it is not negative.
+    const auto adapter_offset = [&](const Head& head) -> std::optional<size_t> {
+        if (start.empty() || head.seq.empty()) return std::nullopt;
+        const auto from = std::max(head.pos, head.tail_pos - std::min(head.tail_pos, TAGS3_MAX_BORROW));
+        const auto adapter_pos = head.seq.find(start, from);
+        if (adapter_pos == std::string::npos) return std::nullopt;
+        return adapter_pos + TAGS3_MAX_BORROW - head.tail_pos;
+    };
+    std::unordered_map<size_t, size_t> offsets;
+    for (const auto& head : heads) {
+        if (!any_vote || has_vote(head)) {
+            if (const auto off = adapter_offset(head)) ++offsets[*off];
+        }
+    }
+    const auto offset = offsets.empty() ? size_t{}
+        : ranges::max_element(offsets, {}, &std::pair<const size_t, size_t>::second)->first;
+    const auto near_offset = [&](size_t off) { return off <= offset && off + TAGS3_MAX_BORROW >= offset; };
+    const auto at_insert_end = [&](const Head& head) {
+        const auto off = adapter_offset(head);
+        return off && near_offset(*off);
+    };
+    size_t with_adapter = 0, there = 0;
+    for (const auto& [off, n] : offsets) {
+        with_adapter += n;
+        if (near_offset(off)) there += n;
+    }
+    const auto homopolymer = !start.empty() && start.find_first_not_of(start[0]) == std::string::npos;
+    const auto by_insert_end = with_adapter > 0 && 3 * there >= with_adapter && !homopolymer;
     std::unordered_map<size_t, size_t> head_lens;
     for (const auto& head : heads) {
-        if (!any_vote || has_vote(head)) ++head_lens[head.pos];
+        if ((!any_vote || has_vote(head)) && (!by_insert_end || at_insert_end(head))) ++head_lens[head.pos];
     }
     return head_lens.empty()
         ? size_t{}
@@ -511,8 +547,8 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
         adapter3_info = {*user_adapter3, !user_adapter3->empty() && detect_low_complexity(*user_adapter3, init_kmer_size)};
     } else {
         adapter3_info = is_sensitive
-            ? assemble_adapters<true>(tails, init_kmer_size, 5)
-            : assemble_adapters<false>(tails, init_kmer_size, 3);
+            ? assemble_adapters<true>(tails, init_kmer_size, 5, &tail_pre)
+            : assemble_adapters<false>(tails, init_kmer_size, 3, &tail_pre);
     }
 
     adapter3 = std::get<0>(adapter3_info);
@@ -521,6 +557,15 @@ seat_adapter_auto_detect_impl(std::string &reads_path, IndexType &bidir_index) {
         adapter3 = std::get<1>(adapter3_info)
             ? homopolymer_adapter(adapter3, init_kmer_size)
             : refine_adapter_end(adapter3, tails, init_kmer_size);
+        // A poly(A) between the insert and this adapter is the adapter (see homopolymer_before_adapter).
+        if (!std::get<1>(adapter3_info)) {
+            if (const auto base = homopolymer_before_adapter(tails, adapter3, init_kmer_size)) {
+                std::cout << "a run of " << base << " precedes '" << adapter3 << "' in most tails: "
+                          << "the run is taken as the 3' adapter\n";
+                adapter3 = std::string(12, base);
+                std::get<1>(adapter3_info) = true;
+            }
+        }
     }
 
     // Only where "no adapter" means no trimming; --sensitive says there is one.
