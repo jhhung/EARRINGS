@@ -15,7 +15,7 @@
 #include <EARRINGS/PE/PE_trimmer.hpp>
 #include <EARRINGS/estimate_adapter_from_BAMS.hpp>
 #include <EARRINGS/common.hpp>
-#include <biovoltron/applications/adapter_trimmer/single_end/skewer/main.hpp>
+#include <EARRINGS/skewer/main.hpp>
 #include <biovoltron/algo/align/tailor/bidirectional_index.hpp>
 #include <biovoltron/file_io/fasta.hpp>
 
