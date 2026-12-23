@@ -46,7 +46,7 @@ constexpr size_t DETECT_N_READS = 10000;
 // (max ~4.29 Gbp). Above GENOME_SCALE_BP, `build` picks the 64-bit
 // instantiation instead; below it, 32-bit halves the index's memory
 // footprint. The flag is persisted in the .table file (see EARRINGS.cpp /
-// SE_auto_detect.hpp) so `single`/`smallRNA` know which to load() into.
+// SE_auto_detect.hpp) so `single` (and the disabled smallRNA mode) knows which to load() into.
 //
 // The suffix array is fully sorted by KISS1Sorter (k = unlimited). Biovoltron
 // calls Sorter::get_sa(text), whose KISS1 default k = 256 would sort only the
@@ -255,7 +255,7 @@ inline void ensure_outputs_are_not_inputs(const std::vector<std::string>& output
         }
 }
 
-// for smallRNA
+// for smallRNA (the mode is disabled, see src/EARRINGS.cpp)
 size_t min_seed_len(21);
 size_t max_seed_len(25);
 
@@ -272,5 +272,5 @@ std::string DEFAULT_ADAPTER2("AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGTA");
 // have no adapter, nothing is trimmed). Unset: detect it.
 std::optional<std::string> user_adapter3;
 // What single-end detection returns when it finds no adapter. `single` empties
-// it (no trimming); `smallRNA` keeps the default adapter (its own -a).
+// it (no trimming); `smallRNA` (disabled) kept the default adapter (its own -a).
 bool trim_default_adapter3(true);

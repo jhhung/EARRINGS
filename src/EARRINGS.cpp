@@ -21,7 +21,10 @@
 
 void init_single(int argc, const char* argv[]);
 void init_paired(int argc, const char* argv[]);
-void init_smallrna(int argc, const char* argv[]);
+// smallRNA mode is disabled (2026-12-23) and kept here for whoever wants to fix it: it fails without a terminal
+// (stdout is sent back to /dev/tty), and its choice of seed length does not work (every seed trims ~100% of the reads in
+// sensitive mode, so the last one wins). It also lacks the 5' adapter, tags and --sam of `single`.
+// void init_smallrna(int argc, const char* argv[]);
 void init_skewer(int argc, const char* argv[]);
 void init_build(int argc, const char* argv[]);
 
@@ -61,6 +64,9 @@ int main(int argc, const char* argv[]) {
     start = std::chrono::steady_clock::now();
 
     std::string ver = GET_EARRINGS_VERSION;
+    // smallRNA mode is disabled (see the note at the top of this file); its help lines were
+    //     > EARRINGS smallRNA -p index_prefix -1 input1.fq -s 21 -d 25
+    //     See EARRINGS single/paired/smallRNA --help for more information about the parameters.
     std::string help = R"(
     *********************************************************************************
     +--------+
@@ -82,10 +88,9 @@ int main(int argc, const char* argv[]) {
 
     (3) Single-End special adapter trimming mode
 
-        > EARRINGS smallRNA -p index_prefix -1 input1.fq -s 21 -d 25
         > EARRINGS skewer -1 input1.fq -a adapter_seq
 
-    See EARRINGS single/paired/smallRNA --help for more information about the parameters.
+    See EARRINGS single/paired/skewer --help for more information about the parameters.
     *********************************************************************************
     )";
 
@@ -219,6 +224,9 @@ int main(int argc, const char* argv[]) {
             std::cerr << "Error: " << e.what() << "\n";
             return EXIT_FAILURE;
         }
+#if 0  // smallRNA mode is disabled (2026-12-23) and kept here for whoever wants to fix it: it fails without a terminal
+//        (stdout is sent back to /dev/tty), and its choice of seed length does not work (every seed trims ~100% of the reads in
+//        sensitive mode, so the last one wins). It also lacks the 5' adapter, tags and --sam of `single`.
     } else if (std::string(argv[1]) == "smallRNA") {
         skewer::cParameter para;
         for (int i = 2; i < argc; ++i)
@@ -309,6 +317,7 @@ int main(int argc, const char* argv[]) {
             std::remove((out_len + "-trimmed.fastq").c_str());
             std::remove((out_len + "-trimmed.log").c_str());
         }
+#endif
     } else if (std::string(argv[1]) == "skewer") {
         skewer::cParameter para;
         init_skewer(argc, argv);
@@ -966,6 +975,7 @@ adapter removed FastQ/FastA format output files (dual files).
 }
 
 
+#if 0  // smallRNA mode is disabled: see the note at the top of this file.
 void init_smallrna(int argc, const char* argv[]) {
     std::string usage = R"(
 *********************************************************************************
@@ -1146,6 +1156,7 @@ and using Skewer to trim the adapter from the reads (default as sensitive mode).
         exit(1);
     }
 }
+#endif
 
 void init_skewer(int argc, const char* argv[]) {
     std::string usage = R"(

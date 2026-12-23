@@ -40,19 +40,23 @@ export CXX=/Path/Locate/To/The/g++-8
 
 ## Read Before Execution
 
-This note is written for Single-End mode usage, including two other special modes: smallRNA and skewer.
+This note is written for Single-End mode usage, including the special skewer mode.
+<!-- smallRNA mode is disabled (2026-12-23): it fails without a terminal and its choice of seed length does not work. Kept for whoever wants to fix it (code under #if 0 in src/EARRINGS.cpp). Was: including two other special modes: smallRNA and skewer. -->
 
 ### Residual of 5' end adapter
 
 Some datasets keep a few bases of the 5' adapter (or template-switching bases) before the insert. In Paired-End mode both adapters are handled through cross-comparison. In Single-End mode EARRINGS detects the most common 5' length (up to ***--max_5adapter_len***, default 5) and removes it from every read; ***--variable_5end*** chooses it per read when it is not equally long in every read. Known 5' or 3' tags (UMIs, random bases, linkers) are not detected as such: declare them with ***-5*** / ***-3***, so that they are removed (and with ***--record_tags*** kept) instead of being left on the insert. Check the reported 5' length and the warnings in the log for a new protocol.
 
+<!-- smallRNA mode is disabled (2026-12-23): it fails without a terminal and its choice of seed length does not work. Kept for whoever wants to fix it (code under #if 0 in src/EARRINGS.cpp).
 ### TDMD as 3' end adapter
 
 When using the smallRNA mode, your reads are generally short and EARRINGS usually sets the seed length between 18-25. A short seed length significantly affects accurate adapter detection, especially when your data is rich in TDMD (Target-directed miRNA degradation). In TDMD, there may be a large amount of tailing in the small RNA reads that cannot be aligned on the genome, increasing the likelihood of being misjudged as part of the adapter. Therefore, different seed lengths alignments are performed to determine which adapter provides the best trimming result when using the smallRNA mode. However, not every dataset is ideal; thus it's important to confirm whether tails are being misjudged as adapters when processing small RNA. Failure to address this issue can lead to loss of TDMD information and biased results.
+-->
 
 ## Execution
 
-There are 5 modes to execute EARRINGS: **build**, **single**, **paired**, **smallRNA** and **skewer**.
+There are 4 modes to execute EARRINGS: **build**, **single**, **paired** and **skewer**.
+<!-- smallRNA mode is disabled (2026-12-23): it fails without a terminal and its choice of seed length does not work. Kept for whoever wants to fix it (code under #if 0 in src/EARRINGS.cpp). Was: 5 modes, with **smallRNA**. -->
 
 Build mode generates an index for the source reference sequence (e.g., the entire genome, a chromosome, a collection of panel genes, [GreenGenes](http://greengenes.secondgenome.com/) for meta-genomics etc.) of the **single-end** reads. The index is **not** used for trimming paired-end reads.
 
@@ -202,6 +206,7 @@ Paired-end mode parameters
     - -A [ --adapter2 ] arg (=AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGTA)</br>
     Alternative adapter 2 if auto-detect mechanism fails.
 
+<!-- smallRNA mode is disabled (2026-12-23): it fails without a terminal and its choice of seed length does not work. Kept for whoever wants to fix it (code under #if 0 in src/EARRINGS.cpp).
 ### **Small-RNA**
 
 In the special small RNA single-end mode, EARRINGS first detects the adapter by trying different seed lengths and then feeds the detected adapter to skewer (default as sensitive mode).
@@ -244,6 +249,7 @@ Special Small-RNA Single-End mode parameters
   - Adapter setting
     - -a [ --adapter ] arg (=AGATCGGAAGAGCACACGTCTGAACTCCAGTCAC)</br>
     Alternative adapter if auto-detect mechanism fails.
+-->
 
 ### **Skewer**
 
