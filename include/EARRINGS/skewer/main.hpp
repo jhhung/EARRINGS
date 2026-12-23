@@ -46,6 +46,7 @@
  *   a full one are missed by the alignment.
  * - --peel3 <n>: drop the last n bases of every output read while writing.
  * - An empty adapter is skipped instead of emptying every read.
+ * - An empty input file no longer stops on a division by zero in the progress report.
  */
 
 #pragma once
@@ -955,7 +956,7 @@ void * mt_worker(void * data)
 			}
 			if(!pStats->bQuiet){
 				cur_pos = pfq->tell();
-				if(cur_pos >= pfq->next_pos){
+				if(file_length > 0 && cur_pos >= pfq->next_pos){  // an empty file has length 0
 					cur_ratio = int64_t(cur_pos * 10000 / file_length) / 10000.0;
 					pStats->progress(cur_ratio, 50);
 					pfq->next_pos = int64_t(((cur_ratio * 10000 + 1) * file_length + 9999)/10000);
@@ -1173,7 +1174,7 @@ void * mt_worker_ap(void * data)
 			}
 			if(!pStats->bQuiet){
 				cur_pos = pfq->tell();
-				if(cur_pos >= pfq->next_pos){
+				if(file_length > 0 && cur_pos >= pfq->next_pos){  // an empty file has length 0
 					cur_ratio = int64_t(cur_pos * 10000 / file_length) / 10000.0;
 					pStats->progress(cur_ratio, 50);
 					pfq->next_pos = int64_t(((cur_ratio * 10000 + 1) * file_length + 9999)/10000);
@@ -1386,7 +1387,7 @@ void * mt_worker2(void * data)
 			}
 			if(!pStats->bQuiet){
 				cur_pos = pfq->tell() + pfq2->tell();
-				if(cur_pos >= pfq->next_pos){
+				if(file_length > 0 && cur_pos >= pfq->next_pos){  // an empty file has length 0
 					cur_ratio = int64_t(cur_pos * 10000 / file_length) / 10000.0;
 					pStats->progress(cur_ratio, 50);
 					pfq->next_pos = int64_t(((cur_ratio * 10000 + 1) * file_length + 9999)/10000);
@@ -1636,7 +1637,7 @@ void * mt_worker2_sep(void * data)
 			}
 			if(!pStats->bQuiet){
 				cur_pos = pfq->tell() + pfq2->tell();
-				if(cur_pos >= pfq->next_pos){
+				if(file_length > 0 && cur_pos >= pfq->next_pos){  // an empty file has length 0
 					cur_ratio = int64_t(cur_pos * 10000 / file_length) / 10000.0;
 					pStats->progress(cur_ratio, 50);
 					pfq->next_pos = int64_t(((cur_ratio * 10000 + 1) * file_length + 9999)/10000);
@@ -1902,7 +1903,7 @@ void * mt_worker2_ap(void * data)
 			}
 			if(!pStats->bQuiet){
 				cur_pos = pfq->tell() + pfq2->tell();
-				if(cur_pos >= pfq->next_pos){
+				if(file_length > 0 && cur_pos >= pfq->next_pos){  // an empty file has length 0
 					cur_ratio = int64_t(cur_pos * 10000 / file_length) / 10000.0;
 					pStats->progress(cur_ratio, 50);
 					pfq->next_pos = int64_t(((cur_ratio * 10000 + 1) * file_length + 9999)/10000);
@@ -2172,7 +2173,7 @@ void * mt_worker2_mp(void * data)
 			}
 			if(!pStats->bQuiet){
 				cur_pos = pfq->tell() + pfq2->tell();
-				if(cur_pos >= pfq->next_pos){
+				if(file_length > 0 && cur_pos >= pfq->next_pos){  // an empty file has length 0
 					cur_ratio = int64_t(cur_pos * 10000 / file_length) / 10000.0;
 					pStats->progress(cur_ratio, 50);
 					pfq->next_pos = int64_t(((cur_ratio * 10000 + 1) * file_length + 9999)/10000);
