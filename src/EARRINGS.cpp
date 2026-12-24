@@ -524,10 +524,9 @@ Skewer with adapter parameters passed by EARRINGS automatically.
             "that still matches. This seed allows 1 mismatch at most, or none if "
             "--no_mismatch is set. The sequence after the first mismatch past the seed "
             "is reported as a tail.\n"
-            "It's recommended to set this to 18 for very short reads like miRNA, "
-            "otherwise, it is recommended to set to 50. To read the tails of trimmed "
-            "miRNA reads from --sam on a genome, 19 is safer: an 18-nt match there is "
-            "often found by chance.")
+            "It's recommended to set this to 19 for very short reads like miRNA (on "
+            "a genome an 18-nt match is often found by chance), otherwise, it is "
+            "recommended to set to 50.")
         ("output,o",
          boost::program_options::
             value<std::string>(&ofs_name[0]),
